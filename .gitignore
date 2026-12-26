@@ -21,6 +21,7 @@ env/
 
 # Project outputs
 outputs/
+.tmp/
 
 # Personal strategy code (do not commit)
 my-strategies/

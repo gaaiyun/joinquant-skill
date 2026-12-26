@@ -303,7 +303,6 @@ def _cmd_pipeline(args) -> int:
         )
         args.json_file = str(extracted_json_path)
         args.output = str(out_dir / "strategy")
-        args.no_lint = False
         return _cmd_codegen(args)
 
     return 0

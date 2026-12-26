@@ -1,15 +1,13 @@
 """Tests for scripts/strategy_lint.py."""
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
+from scripts.strategy_lint import KNOWN_HALLUCINATIONS, lint_file, lint_source, render_report
 
-from scripts.strategy_lint import lint_file, KNOWN_HALLUCINATIONS
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_lint_passes_clean_template(tmp_path: Path) -> None:
@@ -208,3 +206,80 @@ def test_known_hallucinations_set_is_complete() -> None:
     }
     missing = must_have - KNOWN_HALLUCINATIONS
     assert not missing, f'Missing in blacklist: {missing}'
+
+
+@pytest.mark.parametrize('call,expected', [
+    # api文档/api.txt 的 get_price、get_factor_values 和 get_fundamentals 签名。
+    ("get_price(s, None, '2015-01-01 10:00:00', 'minute')", 1),
+    ("get_price(s, start_date=context.previous_date, end_date=None)", 1),
+    ("get_price(s, None, context.previous_date, count=20)", 0),
+    ("get_price(s, end_date=datetime.date.today(), count=20)", 1),
+    ("get_price(s, end_date=context.previous_date + timedelta(days=1))", 1),
+    ("get_price(s, end_date=context.previous_date - timedelta(days=1))", 0),
+    ("get_price(s, end_date=context.current_dt + timedelta(days=-1))", 0),
+    ("get_price(s, end_date=context.current_dt + timedelta(0))", 0),
+    ("get_price(s, end_date=context.current_dt - timedelta(days=-1))", 1),
+    ("get_price(s, end_date=context.current_dt + datetime.timedelta(minutes=1))", 1),
+    ("get_price(s, end_date=context.current_dt + timedelta(days=1, hours=-24))", 0),
+    ("get_price(s, end_date=datetime.datetime(2015, 1, 1, 10, 0, 0))", 1),
+    ("get_price(s, end_date=context.current_dt, frequency='minute', count=1)", 0),
+    ("get_factor_values(stocks, ['Skewness60'], '2017-01-01', '2017-03-04')", 2),
+    ("get_fundamentals(q, statDate='2015q1')", 1),
+    ("get_fundamentals(q, date=context.previous_date, statDate=None)", 0),
+    ("prices.shift(-1)", 1),
+    ("prices['close'].shift(-1)", 1),
+    ("prices.pct_change().shift(periods=-1)", 1),
+    ("prices.shift(-1, axis='columns')", 0),
+    ("prices['close'].shift(-1, axis=1)", 0),
+    ("prices.shift(periods=1)", 0),
+])
+def test_time_risk_uses_api_argument_positions(call, expected):
+    issues = lint_source(call).warnings
+    assert sum(i.code == 'JQ003' for i in issues) == expected
+
+
+@pytest.mark.parametrize('call,expected', [
+    ("get_all_securities(['stock'])", True),
+    ("get_all_securities(date=None)", True),
+    ("get_all_securities(['stock'], context.previous_date)", False),
+    ("get_index_stocks('000300.XSHG', '2018-05-02')", True),
+    ("get_index_stocks('000300.XSHG', date=datetime.date.today())", True),
+    ("get_index_stocks('000300.XSHG', date=context.current_dt)", False),
+    # 回测中成分股接口的默认日期跟随回测时钟。
+    ("get_index_stocks('000300.XSHG')", False),
+    ("get_industry_stocks(industry, date=context.previous_date)", False),
+    ("get_concept_stocks(concept, date='2015-10-10')", True),
+])
+def test_universe_snapshot_in_rebalance(call, expected):
+    report = lint_source(f'def rebalance(context):\n    stocks = {call}')
+    assert any(i.code == 'JQ007' for i in report.warnings) is expected
+
+
+@pytest.mark.parametrize('statement,missing', [
+    ('order(s, 1000)', {'JQ008', 'JQ009'}),
+    ('if not bar.paused: order(s, 1000)', {'JQ009'}),
+    ('if bar.last_price < bar.high_limit: order(s, 1000)', {'JQ008'}),
+    ('if not bar.paused and bar.last_price < bar.high_limit: order(s, 1000)', set()),
+    ('if not bar.paused and bar.last_price < bar.high_limit: order(s, -1000)', {'JQ009'}),
+    ('if not bar.paused and bar.last_price > bar.low_limit: order_value(s, value=-30000)', set()),
+    ('if bar.paused or bar.last_price <= bar.low_limit: return\n    order_target(s, 0)', set()),
+    ('if bar.paused or bar.last_price >= bar.high_limit: return\n    order(s, 1000)', set()),
+    ('if not bar.paused and bar.low_limit < bar.last_price < bar.high_limit: order_target_value(s, v)', set()),
+    ('if not bar.paused or bar.last_price < bar.high_limit: order(s, 1000)', {'JQ008', 'JQ009'}),
+    ('if not bar.paused and bar.last_price <= bar.high_limit: order(s, 1000)', {'JQ009'}),
+    ('if not bar.paused and bar.low_limit < bar.high_limit: order(s, 1000)', {'JQ009'}),
+    ('if not bar.paused and bar.last_price < bar.high_limit: order(other, 1000)', {'JQ008', 'JQ009'}),
+    ('if not data[s].paused and data[s].close < data[s].high_limit: order(s, 1000)', set()),
+    ('order(s, 1000)\n    log.info(bar.paused, bar.high_limit)', {'JQ008', 'JQ009'}),
+    ('cancel_order(o)', set()),
+])
+def test_order_checks_are_directional_and_branch_local(statement, missing):
+    code = f'def trade(context):\n    bar = get_current_data()[s]\n    {statement}'
+    report = lint_source(code)
+    assert report.passed
+    assert {i.code for i in report.warnings} == missing
+
+
+def test_strict_text_report_shows_info_even_without_warnings():
+    report = lint_source('fetch_some_unknown_api(context)', strict=True)
+    assert 'JQ005' in render_report(report)

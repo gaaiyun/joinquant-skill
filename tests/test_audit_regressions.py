@@ -1,25 +1,11 @@
-"""审计报告里建议的回归测试集。
-
-来源：
-- `.review_workspace/audit_jq_api_and_math.md`
-- `.review_workspace/audit_tests_and_engineering.md`
-
-每条测试都直接对应 audit 报告里的一个 finding，文件命名为
-`test_audit_regressions.py` 以方便日后维护时回溯。
-"""
+"""因子元数据、计算、研报解析和 MCP 注册回归测试。"""
 from __future__ import annotations
-
-import sys
-from pathlib import Path
 
 import pytest
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-
 
 # ---------------------------------------------------------------------------
-# Agent A finding #1：log_market_cap 名字与聚宽 SIZE 实际语义不符 → META 修正
+# log_market_cap 名字与聚宽 SIZE 实际语义不符 → META 修正
 # ---------------------------------------------------------------------------
 
 
@@ -35,7 +21,7 @@ def test_log_market_cap_meta_warns_about_size_being_standardized():
 
 
 # ---------------------------------------------------------------------------
-# Agent A finding #2：ret_5d 样本不足时返回全 NaN（不是空 Series）
+# ret_5d 样本不足时返回全 NaN（不是空 Series）
 # ---------------------------------------------------------------------------
 
 
@@ -74,7 +60,7 @@ def test_ret_5d_normal_path_computes_correct_returns():
 
 
 # ---------------------------------------------------------------------------
-# Agent A finding #3：ic_ir 是日频 IR，新增 annualized_ir 辅助
+# ic_ir 是日频 IR，新增 annualized_ir 辅助
 # ---------------------------------------------------------------------------
 
 
@@ -102,7 +88,7 @@ def test_ic_report_exposes_annualized_ir():
 
 
 # ---------------------------------------------------------------------------
-# Agent B P1.2：ExtractedStrategy.from_dict 容错（忽略未知 key + 默认填充）
+# ExtractedStrategy.from_dict 容错（忽略未知 key + 默认填充）
 # ---------------------------------------------------------------------------
 
 
@@ -153,7 +139,7 @@ def test_from_dict_filters_unknown_factor_fields():
 
 
 # ---------------------------------------------------------------------------
-# Agent B P1.3：_make_unique_slug 防 slug 冲突静默丢因子
+# _make_unique_slug 防 slug 冲突静默丢因子
 # ---------------------------------------------------------------------------
 
 
@@ -181,7 +167,7 @@ def test_build_strategy_code_handles_slug_collisions():
 
 
 # ---------------------------------------------------------------------------
-# Agent B P2.1：_resolve_universe_code 应识别有空格 / 无空格两种写法
+# _resolve_universe_code 应识别有空格 / 无空格两种写法
 # ---------------------------------------------------------------------------
 
 
@@ -203,7 +189,7 @@ def test_resolve_universe_code(universe, expected):
 
 
 # ---------------------------------------------------------------------------
-# Agent B P2：fetch_via_jqfactor 缺依赖时应抛带提示的 ImportError
+# fetch_via_jqfactor 缺依赖时应抛带提示的 ImportError
 # ---------------------------------------------------------------------------
 
 
@@ -219,7 +205,7 @@ def test_fetch_via_jqfactor_raises_when_both_missing(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Agent B P2：MCP server build_server 在 mcp 已装时必须能成功构造
+# MCP server build_server 在 mcp 已装时必须能成功构造
 # ---------------------------------------------------------------------------
 
 

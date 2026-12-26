@@ -9,13 +9,9 @@ from __future__ import annotations
 
 import sys
 import types
-from pathlib import Path
 
 import pandas as pd
 import pytest
-
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
 
 from research_importer.extractor.akshare_loader import (
     AkshareNotInstalled,
@@ -130,11 +126,13 @@ def test_fetch_stock_reports_maps_chinese_columns(monkeypatch):
 
     reports = fetch_stock_reports("600519", limit=10)
     assert len(reports) == 2
+    assert [r.publish_date for r in reports] == ["2024-09-15", "2024-09-01"]
+    assert fetch_stock_reports("600519", limit=1) == reports[:1]
     assert reports[0].stock_name == "贵州茅台"
-    assert reports[0].title == "盈利持续超预期"
-    assert reports[0].target_price == 2000.0
-    assert reports[1].target_price == 1950.0     # 字符串数字也能解析
-    assert reports[1].source_url is None          # None / NaN 兼容
+    assert reports[1].title == "盈利持续超预期"
+    assert reports[1].target_price == 2000.0
+    assert reports[0].target_price == 1950.0     # 字符串数字也能解析
+    assert reports[0].source_url is None          # None / NaN 兼容
 
 
 def test_fetch_stock_reports_handles_dash_price(monkeypatch):

@@ -26,6 +26,9 @@ def initialize(context):
 
 def trade(context):
     security = g.security
+    quote = get_current_data()[security]
+    if quote.paused or not (quote.low_limit < quote.last_price < quote.high_limit):
+        return
     close = attribute_history(security, g.slow_period + 1, '1d', ['close'])['close']
 
     ma_fast = close[-g.fast_period:].mean()

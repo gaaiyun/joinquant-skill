@@ -6,10 +6,9 @@ from pathlib import Path
 
 import pytest
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
+from scripts.strategy_scaffold import TEMPLATE_MAP
 
-from scripts.strategy_scaffold import TEMPLATE_MAP, list_templates
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_template_map_has_all_types() -> None:
@@ -79,3 +78,33 @@ def test_scaffold_security_override(tmp_path: Path) -> None:
     assert result.returncode == 0
     content = out.read_text(encoding='utf-8')
     assert "510300.XSHG" in content, 'Security override not applied'
+
+
+@pytest.mark.parametrize('kind,variable,index', [
+    ('rotation', 'TOP_K', None),
+    ('multi-factor', 'HOLD_NUM', 'INDEX'),
+    ('momentum', 'HOLD_NUM', 'UNIVERSE'),
+])
+def test_scaffold_overrides_template_constants(kind, variable, index, capsys, monkeypatch):
+    from scripts.strategy_scaffold import main
+
+    args = ['strategy_scaffold.py', '--type', kind, '--hold-num', '3']
+    if index:
+        args.extend(['--universe', '000906.XSHG'])
+    monkeypatch.setattr(sys, 'argv', args)
+    assert main() == 0
+    code = capsys.readouterr().out
+    assert f'{variable} = 3' in code
+    if index:
+        assert f"{index} = '000906.XSHG'" in code
+
+
+@pytest.mark.parametrize('option,value', [('--hold-num', '0'), ('--security', '510300.XSHG')])
+def test_rotation_rejects_inapplicable_overrides(option, value, monkeypatch, capsys):
+    from scripts.strategy_scaffold import main
+
+    monkeypatch.setattr(sys, 'argv', ['strategy_scaffold.py', '--type', 'rotation', option, value])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2
+    assert option in capsys.readouterr().err

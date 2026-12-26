@@ -129,7 +129,7 @@ python scripts/strategy_lint.py your_strategy.py
 
 | 需求 | 工具 | 命令 |
 |---|---|---|
-| 生成策略骨架 | `strategy_scaffold.py` | `python scripts/strategy_scaffold.py --type rotation --security "510300.XSHG,159915.XSHE"` |
+| 生成策略骨架 | `strategy_scaffold.py` | `python scripts/strategy_scaffold.py --type rotation --hold-num 3` |
 | 检查代码质量 | `strategy_lint.py` | `python scripts/strategy_lint.py my_strategy.py` |
 | 搜索 API 用法 | `api_search.py` | `python scripts/api_search.py get_price` |
 | 列出因子库 | `factors` 模块 | `python -c "import factors; print([e.meta.name for e in factors.all_factors()])"` |
@@ -246,7 +246,7 @@ print(f"单调性评分 = {gb.monotonicity_score:.2f}")
 
 | 陷阱 | 后果 | 预防 |
 |---|---|---|
-| 没开 `use_real_price` | 回测有未来函数偏差 | lint 会报错 |
+| 没开 `use_real_price` | 复权口径可能与预期不符 | JQ010 提示核对动态复权，另查信号可用时点 |
 | 在 `before_trading_start` 下单 | 订单被拒绝 | lint 会报错 |
 | 跨日缓存 `get_price` 返回值 | 前复权价格不一致 | 每天重新获取 |
 | 手动计算买入股数 | 拆股后出错 | 买入用 `order_value`，再平衡用 `order_target_value` |

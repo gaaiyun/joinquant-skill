@@ -17,7 +17,7 @@ factors/_base.py — 因子元数据与注册基础设施。
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable, Literal, Optional
 
 

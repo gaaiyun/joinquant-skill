@@ -57,12 +57,10 @@ import inspect
 import json
 import logging
 import os
-import subprocess
 import sys
-import tempfile
 from enum import Enum
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -268,6 +266,7 @@ def resolve_factor_id_impl(name: str) -> dict:
     """查询某个本地因子对应的聚宽官方 factor id。"""
     import factors
 
+    factors.get(name)  # 区分未注册名称与已有手算实现的因子
     call = factors.resolve(name)
     if call is None:
         return {
@@ -322,28 +321,17 @@ class LintStrategyInput(BaseModel):
     @field_validator("code")
     @classmethod
     def _strip_bom(cls, v: str) -> str:
-        return v.lstrip("﻿")
+        code = v.lstrip("\ufeff")
+        if not code.strip():
+            raise ValueError("策略代码不能为空")
+        return code
 
 
 def lint_strategy_impl(code: str, strict: bool = False) -> dict:
     """对一段聚宽策略代码跑 lint，返回 LintReport.to_dict()。"""
-    from scripts.strategy_lint import lint_file
+    from scripts.strategy_lint import lint_source
 
-    tmp = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".py", delete=False, encoding="utf-8"
-        ) as f:
-            f.write(code)
-            tmp = Path(f.name)
-        report = lint_file(tmp, strict=strict)
-        return report.to_dict()
-    finally:
-        if tmp is not None:
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+    return lint_source(code, strict=strict).to_dict()
 
 
 # ---------------------------------------------------------------------------
@@ -375,7 +363,7 @@ class ScaffoldStrategyInput(BaseModel):
     )
     security: Optional[str] = Field(
         default=None,
-        description="主标的代码（如 000300.XSHG）；仅 basic / momentum / mean-reversion 用得到。",
+        description="单标的代码（如 000001.XSHE），仅适用于 basic。",
         examples=["000300.XSHG", "510500.XSHG"],
         max_length=20,
     )
@@ -383,7 +371,7 @@ class ScaffoldStrategyInput(BaseModel):
         default=None,
         ge=1,
         le=100,
-        description="持仓数量上限；multi-factor / rotation 才用。",
+        description="持仓数量上限，适用于 multi-factor、momentum 和 rotation。",
     )
 
 
@@ -392,28 +380,14 @@ def scaffold_strategy_impl(
     security: Optional[str] = None,
     hold_num: Optional[int] = None,
 ) -> dict:
-    """通过 subprocess 调 scripts/strategy_scaffold.py 生成骨架。"""
-    args = ["--type", type]
-    if security:
-        args += ["--security", security]
-    if hold_num is not None:
-        args += ["--hold-num", str(hold_num)]
+    """复用 CLI 渲染逻辑，保留客户端已有的返回字段。"""
+    from scripts.strategy_scaffold import render_strategy
 
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
-    proc = subprocess.run(
-        [sys.executable, str(PROJECT_ROOT / "scripts" / "strategy_scaffold.py"), *args],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        encoding="utf-8",
-        errors="replace",
-        env=env,
-    )
-    return {
-        "code": proc.stdout or "",
-        "stderr": proc.stderr or "",
-        "returncode": proc.returncode,
-    }
+    try:
+        code = render_strategy(type, security=security, hold_num=hold_num)
+    except (OSError, ValueError) as exc:
+        return {"code": "", "stderr": str(exc), "returncode": 1}
+    return {"code": code, "stderr": "", "returncode": 0}
 
 
 # ---------------------------------------------------------------------------
@@ -654,11 +628,14 @@ def build_server():
 
         检测项见 ``scripts/strategy_lint.py``：
 
-        - JQ001 hallucinated API（25+ 条黑名单）
+        - JQ001 已知错误 API
         - JQ002 已废弃 API
-        - JQ003 ``get_price`` 未来函数风险
+        - JQ003 数据时点与未来函数风险
         - JQ004 在 before/after_trading 时段下单
         - JQ005 strict 模式下未识别的"看似聚宽 API"调用
+        - JQ006 模块级策略状态
+        - JQ007 股票池快照与幸存者偏差
+        - JQ008 / JQ009 下单路径中未识别到停牌或涨跌停检查
         - JQ010 / JQ011 / JQ012 缺关键 set_* 调用
 
         Args:
@@ -705,10 +682,6 @@ def build_server():
                 ),
                 ensure_ascii=False,
                 indent=2,
-            )
-        except subprocess.TimeoutExpired as exc:
-            return _format_error(
-                exc, hint="模板生成 30s 内未完成，可能是 IO 卡死；重试一次。"
             )
         except Exception as exc:  # noqa: BLE001
             return _format_error(

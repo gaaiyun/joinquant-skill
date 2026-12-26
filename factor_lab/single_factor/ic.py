@@ -11,7 +11,7 @@ factor_lab/single_factor/ic.py — IC（信息系数）与 Rank-IC 时间序列�
 --------
 factor_panel : DataFrame[date × stock]，单元 = 因子值（已 winsorize/standardize）
 returns_panel : DataFrame[date × stock]，单元 = N 日前向收益率
-两个 panel 的 index/columns 必须对齐。
+两个 panel 按日期和股票标签取交集。
 """
 from __future__ import annotations
 
@@ -20,6 +20,8 @@ from typing import Literal
 
 import numpy as np
 import pandas as pd
+
+from . import _align_panels
 
 
 Method = Literal["pearson", "spearman"]
@@ -84,27 +86,21 @@ def compute_ic(
     forward_periods : 仅作为 metadata 写到 report 中，不影响计算（计算依赖
         returns_panel 已经按 forward_periods shift 好的事实）。
     """
-    if factor_panel.shape != returns_panel.shape:
-        # 对齐 index/columns 的交集
-        common_idx = factor_panel.index.intersection(returns_panel.index)
-        common_cols = factor_panel.columns.intersection(returns_panel.columns)
-        factor_panel = factor_panel.loc[common_idx, common_cols]
-        returns_panel = returns_panel.loc[common_idx, common_cols]
-
     if method not in {"pearson", "spearman"}:
         raise ValueError("method 必须是 'pearson' 或 'spearman'")
 
+    factor_panel, returns_panel = _align_panels(factor_panel, returns_panel)
     ic_values = []
     for date in factor_panel.index:
         f = factor_panel.loc[date]
         r = returns_panel.loc[date]
         aligned = pd.concat([f.rename("f"), r.rename("r")], axis=1).dropna()
-        if len(aligned) < 10:
+        if len(aligned) < 10 or aligned["f"].nunique() < 2 or aligned["r"].nunique() < 2:
             ic_values.append(np.nan)
             continue
         ic_values.append(aligned["f"].corr(aligned["r"], method=method))
 
-    ic_series = pd.Series(ic_values, index=factor_panel.index, name="ic").dropna()
+    ic_series = pd.Series(ic_values, index=factor_panel.index, name="ic", dtype=float).dropna()
     n = len(ic_series)
     if n == 0:
         return ICReport(
@@ -115,7 +111,7 @@ def compute_ic(
         )
 
     mean = float(ic_series.mean())
-    std = float(ic_series.std(ddof=1)) if n > 1 else 0.0
+    std = float(ic_series.std(ddof=1))
     ir = mean / std if std > 0 else np.nan
     t_stat = mean * np.sqrt(n) / std if std > 0 else np.nan
     positive = int((ic_series > 0).sum())
@@ -136,11 +132,12 @@ def ic_decay(
 
     Returns
     -------
-    DataFrame[horizon, [ic_mean, ic_ir, ic_t_stat]]
+    DataFrame[horizon, [ic_mean, ic_ir, ic_t_stat, n]]
     """
     rows = []
     for h, ret_panel in sorted(returns_by_horizon.items()):
         r = compute_ic(factor_panel, ret_panel, method=method, forward_periods=h)
         rows.append({"horizon": h, "ic_mean": r.ic_mean, "ic_ir": r.ic_ir,
                      "ic_t_stat": r.ic_t_stat, "n": r.ic_total_n})
-    return pd.DataFrame(rows).set_index("horizon")
+    columns = ["horizon", "ic_mean", "ic_ir", "ic_t_stat", "n"]
+    return pd.DataFrame(rows, columns=columns).set_index("horizon")

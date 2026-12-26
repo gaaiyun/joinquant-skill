@@ -1,6 +1,6 @@
 # 研报复现端到端 walkthrough
 
-用 `research_importer` 把一份券商研报变成可在聚宽编辑器跑通的策略代码。本目录含完整工件可以照抄。
+用 `research_importer` 把研报抽取结果转换成候选策略。目录中提供 JSON 输入和生成的 Python 代码，可对照检查。
 
 两条入口：
 
@@ -141,4 +141,4 @@ python -m research_importer codegen out/03_extracted.json -o out/strategy/
 |---|---|
 | ``README.md`` | 本说明 |
 | ``sample_extracted.json`` | 一份示例的 LLM 抽取结果，可直接喂给 ``codegen`` 试 |
-| ``sample_strategy.py`` | 用 sample_extracted.json 跑 codegen 后的产物（已 lint 通过） |
+| ``sample_strategy.py`` | 按 30 只持仓生成的策略。建池时已过滤停牌股，平仓与再平衡前仍需复核 JQ008、JQ009 提示的交易条件 |

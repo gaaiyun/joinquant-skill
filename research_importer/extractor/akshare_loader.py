@@ -173,7 +173,12 @@ def fetch_stock_reports(
     if df is None or len(df) == 0:
         return []
 
-    # 按"日期"列倒序（如果字段名变了，akshare 通常自带排序）
+    # 先排序再截取，避免数据源按旧到新返回时漏掉最近的研报。
+    for date_column in _FIELD_ALIASES["publish_date"]:
+        if date_column in df.columns:
+            df = df.sort_values(date_column, ascending=False, kind="stable")
+            break
+
     out: List[ResearchReportSummary] = []
     for _, row in df.head(limit).iterrows():
         try:

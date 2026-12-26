@@ -1,9 +1,6 @@
 """factors/volatility/vol_60d.py — 低波因子：60 日年化波动率（聚宽 Variance60 → sqrt + 年化）。"""
 from __future__ import annotations
 
-import numpy as np
-import pandas as pd
-
 from factors._base import FactorEntry, FactorMeta, register
 
 
@@ -12,8 +9,7 @@ META = FactorMeta(
     chinese_name="60 日年化波动率",
     category="volatility",
     description=(
-        "过去 60 个交易日日收益率的年化标准差。低波动率股票长期跑赢"
-        "（Ang-Hodrick-Xing-Zhang 2006），在 A 股 2014-2024 也验证过。"
+        "过去 60 个交易日日收益率的年化标准差。"
         "本仓库基于聚宽 Variance60（60 日方差），开方 + 年化 ×sqrt(252)。"
         "direction=descending（波动率越低 → 预期收益越高）。"
     ),
@@ -33,6 +29,7 @@ META = FactorMeta(
 
 
 def compute_jq(context, universe):
+    import numpy as np
     from jqfactor import get_factor_values
     data = get_factor_values(
         securities=universe, factors=["Variance60"],
@@ -44,6 +41,7 @@ def compute_jq(context, universe):
 
 
 def compute_local(date, universe):
+    import numpy as np
     from jqdatasdk import get_factor_values
     data = get_factor_values(
         securities=universe, factors=["Variance60"],

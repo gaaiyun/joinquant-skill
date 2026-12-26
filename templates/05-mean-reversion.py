@@ -30,7 +30,11 @@ def initialize(context):
 
 
 def trade(context):
+    current = get_current_data()
     for security in STOCKS:
+        quote = current[security]
+        if quote.paused or not (quote.low_limit < quote.last_price < quote.high_limit):
+            continue
         close = attribute_history(
             security, max(BB_PERIOD, RSI_PERIOD) + 5, '1d', ['close']
         )['close']
@@ -68,7 +72,6 @@ def calc_bollinger(close, period, width):
 
 def calc_rsi(close, period):
     """计算 RSI"""
-    import numpy as np
     delta = close.diff().dropna()
     gain = delta.where(delta > 0, 0)
     loss = (-delta).where(delta < 0, 0)

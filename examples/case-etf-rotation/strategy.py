@@ -47,12 +47,19 @@ def rebalance(context):
     ranked = pd.Series(scores).sort_values(ascending=False)
     target = ranked.head(TOP_K).index.tolist()
 
+    current = get_current_data()
     for etf in list(context.portfolio.positions.keys()):
         if etf not in target:
+            quote = current[etf]
+            if quote.paused or quote.last_price <= quote.low_limit:
+                continue
             order_target(etf, 0)
             log.info('轮出 %s (动量 %.2f%%)' % (etf, scores.get(etf, 0) * 100))
 
     weight = 1.0 / TOP_K
     for etf in target:
+        quote = current[etf]
+        if quote.paused or not (quote.low_limit < quote.last_price < quote.high_limit):
+            continue
         order_target_value(etf, context.portfolio.total_value * weight)
         log.info('轮入 %s (动量 %.2f%%)' % (etf, ranked[etf] * 100))

@@ -1,9 +1,12 @@
 """factors/reversal/ret_5d.py — 短期反转：5 日收益率（手算，聚宽无现成对应）。"""
 from __future__ import annotations
 
-import pandas as pd
+from typing import TYPE_CHECKING
 
 from factors._base import FactorEntry, FactorMeta, register
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 META = FactorMeta(
@@ -35,6 +38,8 @@ META = FactorMeta(
 def _ret_5d_from_close_panel(close_panel: "pd.DataFrame", universe) -> "pd.Series":
     """共用核心：拿到 close panel 后算 5 日累计收益；样本不足时返回与 universe 对齐的全 NaN Series。"""
     if len(close_panel) < 6:
+        import pandas as pd
+
         # 返回带 index 的全 NaN，让上游能感知"全部缺失"而不是悄悄拿到空 Series
         return pd.Series(float("nan"), index=list(universe), name="ret_5d")
     return close_panel.iloc[-1] / close_panel.iloc[0] - 1.0
@@ -45,7 +50,7 @@ def compute_jq(context, universe):
     手算实现（聚宽云）：用 get_price 拿 6 个交易日 close → 5 日累计收益。
     用 context.previous_date 避免未来函数。
     """
-    prices = get_price(
+    prices = get_price(  # noqa: F821 聚宽回测引擎注入
         universe, end_date=context.previous_date, count=6,
         fields=["close"], panel=False, fq="pre", skip_paused=False,
     )

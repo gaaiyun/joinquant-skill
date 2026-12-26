@@ -212,7 +212,7 @@ def render_svg(repository: str, series: list[tuple[date, int]], *, theme: str) -
             f'font-size="20" font-weight="600">{escaped_repository}</text>',
             f'<text x="{width - right}" y="32" text-anchor="end" fill="{colors["line"]}" '
             f'font-family="Segoe UI, sans-serif" font-size="20" font-weight="600">{total} Stars</text>',
-            f'<g font-family="Segoe UI, sans-serif">',
+            '<g font-family="Segoe UI, sans-serif">',
             *grid_lines,
             f'<path d="{area_path}" fill="{colors["fill"]}" />',
             f'<path d="{line_path}" fill="none" stroke="{colors["line"]}" '

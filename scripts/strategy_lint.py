@@ -5,14 +5,14 @@ strategy_lint.py — JoinQuant 策略代码 lint 工具
 检查 AI 生成（或人写）的聚宽策略代码是否有：
   1. 调用了不存在的 API（hallucination）
   2. 缺少关键设置（use_real_price / order_cost / slippage）
-  3. 未来函数风险（用日期切片而非 count）
+  3. 数据时点和股票池快照风险
   4. 在 before_trading_start / after_trading_end 中下单
   5. 使用了已废弃的 API
   6. 没用 g.* 保存全局状态
+  7. 下单路径中缺少停牌或涨跌停判断
 
 用法:
     python scripts/strategy_lint.py my_strategy.py
-    python scripts/strategy_lint.py --fix my_strategy.py     # 自动修复（部分）
     python scripts/strategy_lint.py --json my_strategy.py    # JSON 输出
 """
 
@@ -176,6 +176,63 @@ class LintReport:
         }
 
 
+def _argument(call: ast.Call, name: str, index: int) -> ast.expr | None:
+    """按公开签名取参数。显式 None 等同于未指定。"""
+    value = next((kw.value for kw in call.keywords if kw.arg == name), None)
+    if value is None and index < len(call.args):
+        value = call.args[index]
+    return None if isinstance(value, ast.Constant) and value.value is None else value
+
+
+def _number(node: ast.expr | None) -> int | float | None:
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+        return node.value
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        value = _number(node.operand)
+        return -value if value is not None else None
+    return None
+
+
+def _trade_guards(test: ast.expr, truth: bool, security: str, quotes: set[str]) -> set[str]:
+    """提取该分支成立时必需的条件，避免把 or 的任一分支当成充分保护。"""
+    def field(node: ast.expr) -> str | None:
+        if isinstance(node, ast.Attribute):
+            obj = node.value
+            if isinstance(obj, ast.Name) and obj.id in quotes:
+                return node.attr
+            if isinstance(obj, ast.Subscript) and ast.unparse(obj.slice) == security:
+                return node.attr
+        return None
+
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return _trade_guards(test.operand, not truth, security, quotes)
+    if isinstance(test, ast.BoolOp):
+        parts = [_trade_guards(v, truth, security, quotes) for v in test.values]
+        if isinstance(test.op, ast.And) == truth:
+            return set.union(*parts)
+        return set.intersection(*parts)
+    if field(test) == 'paused' and not truth:
+        return {'paused'}
+    guards = set()
+    if isinstance(test, ast.Compare) and (truth or len(test.ops) == 1):
+        left = test.left
+        for op, right in zip(test.ops, test.comparators):
+            # price < high_limit 或排除 price >= high_limit，跌停反向。
+            if isinstance(op, ast.Lt if truth else ast.GtE):
+                lower, upper = left, right
+            elif isinstance(op, ast.Gt if truth else ast.LtE):
+                lower, upper = right, left
+            else:
+                left = right
+                continue
+            if field(upper) == 'high_limit' and field(lower) in {'last_price', 'close'}:
+                guards.add('high_limit')
+            if field(lower) == 'low_limit' and field(upper) in {'last_price', 'close'}:
+                guards.add('low_limit')
+            left = right
+    return guards
+
+
 class StrategyLinter(ast.NodeVisitor):
     def __init__(self, report: LintReport, source: str, strict: bool = False):
         self.report = report
@@ -187,7 +244,14 @@ class StrategyLinter(ast.NodeVisitor):
         self._initialize_seen = False
         self._user_defined_funcs: set[str] = set()
         self._imported_names: set[str] = set()
-        self._strict = strict   # JQ005 白名单检查仅在 strict 模式下报 warning
+        self._strict = strict
+        self._parents: dict[ast.AST, ast.AST] = {}
+
+    def visit_Module(self, node: ast.Module) -> None:
+        self._parents = {child: parent for parent in ast.walk(node)
+                         for child in ast.iter_child_nodes(parent)}
+        self._user_defined_funcs.update(n.name for n in node.body if isinstance(n, ast.FunctionDef))
+        self.generic_visit(node)
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         prev = self._current_func
@@ -267,27 +331,9 @@ class StrategyLinter(ast.NodeVisitor):
             elif func_name == 'set_slippage':
                 self._has_slippage = True
 
-            # 4. 检查 get_price 是否传了 start_date 而没传 count
-            if func_name == 'get_price':
-                kw_by_name = {kw.arg: kw.value for kw in node.keywords if kw.arg}
-                kw_names = set(kw_by_name)
-                if 'start_date' in kw_names and 'count' not in kw_names:
-                    has_end_date = 'end_date' in kw_names
-                    if not has_end_date:
-                        self.report.add(
-                            'warning', node.lineno, node.col_offset, 'JQ003',
-                            'get_price 用了 start_date 但没传 count 或 end_date',
-                            '建议改用 count=N 形式，避免未来函数',
-                        )
-                for kw_name in ('start_date', 'end_date'):
-                    literal = self._extract_date_literal(kw_by_name.get(kw_name))
-                    if literal:
-                        self.report.add(
-                            'warning', node.lineno, node.col_offset, 'JQ003',
-                            f'get_price 的 {kw_name} 使用了硬编码日期 {literal}',
-                            '历史回测中固定日期可能晚于当前回测时点；建议使用 '
-                            'end_date=context.previous_date + count=N',
-                        )
+            self._check_data_time(func_name, node)
+            if func_name in {'order', 'order_value', 'order_target', 'order_target_value'}:
+                self._check_order(func_name, node)
 
             # 5. 检查在 before_trading_start / after_trading_end 中下单
             if self._current_func in ('before_trading_start', 'after_trading_end'):
@@ -304,24 +350,13 @@ class StrategyLinter(ast.NodeVisitor):
             # 6. JQ005：白名单检查（仅 strict 模式）
             #    func_name 如果看起来像聚宽 API（snake_case 短名）但不在 KNOWN_APIS 里，
             #    且不是 builtin / 第三方 / 用户自定义 / hallucination / deprecated → 报 info
-            if self._strict and func_name:
+            if self._strict and isinstance(node.func, ast.Name):
                 self._check_against_whitelist(func_name, node)
 
         self.generic_visit(node)
 
     def _check_against_whitelist(self, func_name: str, node: ast.Call) -> None:
         """JQ005：检查 func_name 是否是 KNOWN_APIS 之外的"未识别函数"。"""
-        # 含 `.` 表示 module.func 形式（如 jqdata.something）
-        # 只检查疑似聚宽 namespace：jqdata.* / jqfactor.* / jqlib.*
-        # 其他模块（pd.*, np.* 等）跳过
-        if '.' in func_name:
-            module = func_name.split('.', 1)[0]
-            if module not in {'jqdata', 'jqfactor', 'jqlib'}:
-                return
-            # 这些 namespace 下的 attribute call 在 KNOWN_APIS 里通常没记
-            # 留给 KNOWN_HALLUCINATIONS 抓
-            return
-
         # 已经被前面的 JQ001/JQ002 处理过的，跳过
         if func_name in KNOWN_HALLUCINATIONS or func_name in DEPRECATED_APIS:
             return
@@ -387,12 +422,128 @@ class StrategyLinter(ast.NodeVisitor):
             f'策略运行状态建议放到 g.{name.lower()}；若是常量，请使用大写不可变值',
         )
 
-    def _extract_date_literal(self, node: ast.AST | None) -> str | None:
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            value = node.value.strip()
-            if re.match(r'^\d{4}-\d{2}-\d{2}$', value):
-                return value
-        return None
+    def _risky_date(self, value: ast.expr | None) -> bool:
+        if value is None:
+            return False
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            return bool(re.match(r'^\d{4}-\d{2}-\d{2}(?:[ T]|$)', value.value.strip()))
+        if isinstance(value, ast.BinOp) and isinstance(value.op, (ast.Add, ast.Sub)):
+            delta = value.right
+            if isinstance(delta, ast.Call) and self._extract_call_name(delta.func) in {
+                    'timedelta', 'datetime.timedelta'}:
+                # 仅在偏移量的各项均为数值常量时判断方向。
+                from datetime import timedelta
+                args = [_number(arg) for arg in delta.args]
+                kwargs = {kw.arg: _number(kw.value) for kw in delta.keywords}
+                if None not in args and None not in kwargs.values() and None not in kwargs:
+                    try:
+                        offset = timedelta(*args, **kwargs)
+                    except (TypeError, OverflowError):
+                        pass
+                    else:
+                        if offset and (offset > timedelta(0)) == isinstance(value.op, ast.Add):
+                            return True
+        if isinstance(value, ast.Call) and self._extract_call_name(value.func) in {
+                'datetime', 'date', 'datetime.datetime', 'datetime.date'}:
+            return all(_number(_argument(value, key, idx)) is not None
+                       for idx, key in enumerate(('year', 'month', 'day')))
+        return any(isinstance(n, ast.Call) and self._extract_call_name(n.func) in {
+            'date.today', 'datetime.today', 'datetime.now', 'datetime.date.today',
+            'datetime.datetime.today', 'datetime.datetime.now',
+        } for n in ast.walk(value))
+
+    def _check_data_time(self, name: str, call: ast.Call) -> None:
+        def warn(reason: str) -> None:
+            self.report.add('warning', call.lineno, call.col_offset, 'JQ003', reason,
+                            '按信号时点核对数据可得性，日频信号可用 context.previous_date 截止。')
+
+        if name in {'get_index_stocks', 'get_industry_stocks', 'get_concept_stocks',
+                    'get_all_securities'}:
+            date = _argument(call, 'date', 1)
+            # 成分股接口在回测中默认跟随回测时间。全证券接口默认包含所有日期。
+            if self._risky_date(date) or (date is None and (
+                    name == 'get_all_securities' or self._current_func in {None, 'initialize'})):
+                self.report.add('warning', call.lineno, call.col_offset, 'JQ007',
+                                f'{name} 的股票池可能与历史调仓日不一致，存在幸存者偏差风险',
+                                '按每个调仓日查询当时可选的证券，核对上市和退市日期。')
+        elif name in {'get_price', 'get_factor_values'}:
+            pos = 1 if name == 'get_price' else 2
+            start = _argument(call, 'start_date', pos)
+            end = _argument(call, 'end_date', pos + 1)
+            if start is not None and end is None:
+                warn(f'{name} 指定了 start_date 但没有明确 end_date')
+            for key, value in [('start_date', start), ('end_date', end)]:
+                if self._risky_date(value):
+                    warn(f'{name} 的 {key} 可能超出回测时点：{ast.unparse(value)}')
+        elif name == 'get_fundamentals':
+            if _argument(call, 'statDate', 2) is not None:
+                warn('get_fundamentals 按报告期查询，财报在信号日可能尚未披露')
+            if self._risky_date(_argument(call, 'date', 1)):
+                warn('get_fundamentals 的 date 可能超出回测时点')
+        elif isinstance(call.func, ast.Attribute) and call.func.attr == 'shift':
+            axis = _argument(call, 'axis', 2)
+            if isinstance(axis, ast.Constant) and axis.value in (1, 'columns'):
+                return
+            periods = _number(_argument(call, 'periods', 0))
+            if periods is not None and periods < 0:
+                warn('负向 shift 可能把未来观测带入信号，请区分预测标签与交易特征')
+
+    def _check_order(self, name: str, call: ast.Call) -> None:
+        side = _argument(call, 'side', 3)
+        if side is not None and not (isinstance(side, ast.Constant) and side.value == 'long'):
+            return
+        amount = _number(_argument(call, 'value' if name.endswith('value') else 'amount', 1))
+        limits = {'high_limit', 'low_limit'}
+        if name.startswith('order_target'):
+            if amount == 0:
+                limits = {'low_limit'}
+        elif amount is not None:
+            if amount == 0:
+                return
+            limits = {'high_limit'} if amount > 0 else {'low_limit'}
+
+        # 只沿当前下单路径回溯，识别外层条件及同一语句块提前返回的保护条件。
+        security_arg = _argument(call, 'security', 0)
+        if security_arg is None:
+            return
+        security = ast.unparse(security_arg)
+        path = []
+        child = call
+        while (parent := self._parents.get(child)) is not None:
+            for attr in ('body', 'orelse'):
+                block = getattr(parent, attr, None)
+                if isinstance(block, list) and child in block:
+                    path.append((parent, attr, block[:block.index(child)]))
+            if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                break
+            child = parent
+        guards = set()
+        quotes = set()
+        for parent, attr, preceding in reversed(path):
+            if isinstance(parent, ast.For) and ast.unparse(parent.target) == security:
+                guards.clear()
+                quotes.clear()
+            if isinstance(parent, ast.If):
+                guards.update(_trade_guards(parent.test, attr == 'body', security, quotes))
+            for stmt in preceding:
+                if isinstance(stmt, ast.Assign):
+                    for target in stmt.targets:
+                        if ast.unparse(target) == security:
+                            guards.clear()
+                            quotes.clear()
+                        if isinstance(target, ast.Name):
+                            quotes.discard(target.id)
+                            if isinstance(stmt.value, ast.Subscript) and ast.unparse(stmt.value.slice) == security:
+                                quotes.add(target.id)
+                if isinstance(stmt, ast.If) and isinstance(stmt.body[-1], (ast.Return, ast.Continue)):
+                    guards.update(_trade_guards(stmt.test, False, security, quotes))
+        if 'paused' not in guards:
+            self.report.add('warning', call.lineno, call.col_offset, 'JQ008',
+                            f'{name} 前未识别到停牌检查', '核对 get_current_data()[security].paused。')
+        if missing := limits - guards:
+            self.report.add('warning', call.lineno, call.col_offset, 'JQ009',
+                            f'{name} 前未识别到涨跌停检查：{", ".join(sorted(missing))}',
+                            '买入检查涨停，卖出检查跌停，目标仓位还需结合现有持仓判断方向。')
 
     def finalize(self) -> None:
         """visit 完成后做整体检查。"""
@@ -401,7 +552,7 @@ class StrategyLinter(ast.NodeVisitor):
                 self.report.add(
                     'warning', 0, 0, 'JQ010',
                     '没有调用 set_option(\'use_real_price\', True)',
-                    '在 initialize 里加：set_option(\'use_real_price\', True)，避免未来函数',
+                    '在 initialize 中核对动态复权设置，数据时点需单独检查',
                 )
             if not self._has_order_cost:
                 self.report.add(
@@ -418,8 +569,12 @@ class StrategyLinter(ast.NodeVisitor):
 
 
 def lint_file(path: Path, strict: bool = False) -> LintReport:
-    source = path.read_text(encoding='utf-8')
-    report = LintReport(file=str(path))
+    return lint_source(path.read_text(encoding='utf-8-sig'), strict=strict, filename=str(path))
+
+
+def lint_source(source: str, strict: bool = False, filename: str = '<string>') -> LintReport:
+    """只解析传入的源码，不执行策略或写入临时文件。"""
+    report = LintReport(file=filename)
 
     try:
         tree = ast.parse(source)
@@ -441,8 +596,8 @@ def render_report(report: LintReport) -> str:
     lines.append('=' * 70)
     lines.append(f'JoinQuant Strategy Lint Report — {report.file}')
     lines.append('=' * 70)
-    if report.passed and not report.warnings:
-        lines.append('PASSED — 没有发现问题')
+    if not report.issues:
+        lines.append('PASSED — 未命中当前规则')
         return '\n'.join(lines)
 
     lines.append(f'Errors: {len(report.errors)}    Warnings: {len(report.warnings)}')

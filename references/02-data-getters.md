@@ -131,7 +131,7 @@ fv = get_factor_values(
 
 ### `get_index_stocks(index_code, date=None)`
 
-取指数成分股。
+取指数成分股。省略日期时，回测环境跟随回测时钟，研究环境默认取今天。历史截面应按当时的日期取数。
 
 ```python
 hs300 = get_index_stocks('000300.XSHG')
@@ -164,7 +164,8 @@ ai_stocks = get_concept_stocks('GN034')  # AI 概念
 - `'options'` 期权
 
 ```python
-all_stocks = get_all_securities(['stock'])
+# 不传 date 时会包含所有日期的证券。
+all_stocks = get_all_securities(['stock'], date=context.previous_date)
 # 返回 DataFrame，索引是代码，列有 display_name / start_date / end_date
 ```
 

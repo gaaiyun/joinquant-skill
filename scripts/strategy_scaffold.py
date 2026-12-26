@@ -4,7 +4,7 @@ strategy_scaffold.py — 根据策略类型生成聚宽策略骨架
 
 用法:
     python scripts/strategy_scaffold.py --type rotation --output my_strategy.py
-    python scripts/strategy_scaffold.py --type momentum --security 000300.XSHG --output mom.py
+    python scripts/strategy_scaffold.py --type momentum --universe 000300.XSHG --output mom.py
     python scripts/strategy_scaffold.py --list
 
 支持的 type:
@@ -17,7 +17,7 @@ strategy_scaffold.py — 根据策略类型生成聚宽策略骨架
 from __future__ import annotations
 
 import argparse
-import shutil
+import re
 import sys
 from pathlib import Path
 
@@ -39,7 +39,7 @@ TEMPLATE_MAP = {
 DESCRIPTIONS = {
     '01-basic-single-stock.py': '单股票 5/20 日均线策略（入门）',
     '02-multi-factor.py': '多因子选股（PE/市值/动量），月度调仓',
-    '03-etf-rotation.py': '10 ETF 动量轮动，月度调仓',
+    '03-etf-rotation.py': '6 ETF 动量轮动，周度调仓',
     '04-momentum-stock.py': '股票横截面动量，周度调仓',
     '05-mean-reversion.py': '布林带 + RSI 均值回归',
 }
@@ -60,6 +60,32 @@ def list_templates() -> None:
             print(f'  --type {alias:<18} → {target}')
 
 
+def render_strategy(kind: str, security: str | None = None, universe: str | None = None,
+                    hold_num: int | None = None) -> str:
+    """CLI 与 MCP 共用模板渲染，仅读取仓库内的模板。"""
+    if kind not in TEMPLATE_MAP:
+        raise ValueError(f'Unknown type: {kind}')
+    content = (TEMPLATE_DIR / TEMPLATE_MAP[kind]).read_text(encoding='utf-8')
+    if hold_num is not None and hold_num < 1:
+        raise ValueError('--hold-num must be positive')
+    if kind == 'basic' and hold_num == 1:
+        hold_num = None  # 单标的模板固定持有至多一只
+
+    # 只替换模板赋值，保留行尾注释。参数不适用时不能静默生成默认策略。
+    for flag, value, pattern in (
+        ('--security', security, r"^([ \t]*g\.security = )'[^']+'"),
+        ('--universe', universe, r"^((?:INDEX|UNIVERSE) = )'[^']+'"),
+        ('--hold-num', hold_num, r"^((?:HOLD_NUM|TOP_K) = )\d+"),
+    ):
+        if value is None:
+            continue
+        content, changed = re.subn(pattern, lambda m: m[1] + repr(value), content,
+                                   count=1, flags=re.MULTILINE)
+        if not changed:
+            raise ValueError(f'{flag} does not apply to {kind}')
+    return content
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description='Generate JoinQuant strategy scaffold from template',
@@ -68,9 +94,9 @@ def main() -> int:
     )
     parser.add_argument('--type', help='Strategy type (basic / multi-factor / rotation / momentum / mean-reversion)')
     parser.add_argument('--output', '-o', help='Output file path (default: stdout)')
-    parser.add_argument('--security', help='Override default security (e.g. 510300.XSHG)')
-    parser.add_argument('--universe', help='Override universe index (e.g. 000300.XSHG)')
-    parser.add_argument('--hold-num', type=int, help='Override hold count (multi-factor / momentum)')
+    parser.add_argument('--security', help='Override security (basic)')
+    parser.add_argument('--universe', help='Override universe index (multi-factor / momentum)')
+    parser.add_argument('--hold-num', type=int, help='Override hold count (multi-factor / momentum / rotation)')
     parser.add_argument('--list', action='store_true', help='List available templates')
 
     args = parser.parse_args()
@@ -83,37 +109,13 @@ def main() -> int:
         parser.error('--type is required (or use --list to see options)')
         return 2
 
-    template_name = TEMPLATE_MAP.get(args.type)
-    if not template_name:
-        print(f'[error] Unknown type: {args.type}', file=sys.stderr)
-        print(f'[hint] Available: {", ".join(sorted(set(TEMPLATE_MAP.values())))}', file=sys.stderr)
+    try:
+        content = render_strategy(args.type, args.security, args.universe, args.hold_num)
+    except ValueError as exc:
+        parser.error(str(exc))
+    except OSError as exc:
+        print(f'[error] Cannot read template: {exc}', file=sys.stderr)
         return 1
-
-    src = TEMPLATE_DIR / template_name
-    if not src.exists():
-        print(f'[error] Template file missing: {src}', file=sys.stderr)
-        return 1
-
-    content = src.read_text(encoding='utf-8')
-
-    # 简单的覆盖：替换默认参数
-    if args.security:
-        # 替换 g.security = '...'
-        import re
-        content = re.sub(r"g\.security = '[^']+'",
-                         f"g.security = '{args.security}'", content, count=1)
-
-    if args.universe:
-        import re
-        content = re.sub(r"g\.universe_index = '[^']+'",
-                         f"g.universe_index = '{args.universe}'", content, count=1)
-
-    if args.hold_num:
-        import re
-        content = re.sub(r"g\.hold_num = \d+",
-                         f"g.hold_num = {args.hold_num}", content, count=1)
-        content = re.sub(r"g\.top_k = \d+",
-                         f"g.top_k = {args.hold_num}", content, count=1)
 
     if args.output:
         out = Path(args.output)
@@ -124,9 +126,9 @@ def main() -> int:
         print('Next steps:')
         print(f'  1. Edit {out.name} to customize parameters')
         print(f'  2. Run lint: python scripts/strategy_lint.py {out}')
-        print(f'  3. Copy-paste to JoinQuant online editor')
+        print('  3. Copy-paste to JoinQuant online editor')
     else:
-        print(content)
+        sys.stdout.write(content)
 
     return 0
 

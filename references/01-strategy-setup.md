@@ -58,9 +58,9 @@ def initialize(context):
 设置回测/模拟选项。**最关键**：
 
 ```python
-set_option('use_real_price', True)        # 必开！避免未来函数
+set_option('use_real_price', True)        # 启用动态复权
 set_option('order_volume_ratio', 0.25)    # 单笔订单成交不超过当日总量的 25%
-set_option('avoid_future_data', True)     # 默认开启
+set_option('avoid_future_data', True)     # 显式启用平台的未来数据检查
 ```
 
 ### `set_order_cost(cost, type)` ★
@@ -149,7 +149,7 @@ set_subportfolios([
 | 项 | 必填 | 不设的后果 |
 |---|---|---|
 | `set_benchmark` | ✅ | 无法计算 alpha / beta / 信息比率 |
-| `set_option('use_real_price', True)` | ✅ | 回测有未来函数偏差 |
+| `set_option('use_real_price', True)` | ✅ | 复权口径可能与预期不符 |
 | `set_order_cost(...)` | ✅ | 用聚宽默认费率，与你实际券商可能差很远 |
 | `set_slippage(...)` | ✅ | 回测无滑点，过于乐观 |
 

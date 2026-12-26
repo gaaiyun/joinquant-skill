@@ -4,15 +4,13 @@
 
 ## 1. 项目位置
 
-把仓库 clone 到你喜欢的目录（**避免目录名带空格**，否则部分命令会失败）：
+在希望保存项目的目录中运行下列命令。
 
 ```powershell
-# 例：放到 D:\projects
-cd D:\projects
 git clone https://github.com/gaaiyun/joinquant-skill.git
+Set-Location joinquant-skill
+$PROJECT_DIR = (Get-Location).Path
 ```
-
-之后所有命令里 `$PROJECT_DIR` 即指这个 `D:\projects\joinquant-skill`。
 
 ## 2. Python 环境
 
@@ -22,23 +20,25 @@ git clone https://github.com/gaaiyun/joinquant-skill.git
 python --version  # 应该 >= 3.10
 ```
 
-我们的脚本不依赖任何 pip 包（lint / scaffold / api_search 全部用 Python 标准库）。
+策略检查、模板生成与 API 搜索只依赖 Python 标准库。
 
-如果你想跑测试：
+测试和因子研究需安装开发依赖。
 ```powershell
-pip install pytest
+python -m pip install -r requirements-dev.txt
 ```
 
 ## 3. 注册到 Cursor / Claude Code
 
 ### 方式 1：junction 链接（推荐）
 
-先 `cd` 到你 clone 的目录，然后用 `$PWD` 引用绝对路径（**不要把路径硬编码**）：
+在第 1 步的 PowerShell 会话中，按需选取客户端目录。
 
 ```powershell
-cd D:\projects\joinquant-skill          # 你 clone 的路径
-cmd /c mklink /J "$env:USERPROFILE\.cursor\skills\joinquant-skill" "$PWD"
-cmd /c mklink /J "$env:USERPROFILE\.claude\skills\joinquant-skill" "$PWD"
+foreach ($client in '.cursor', '.claude') {
+    $skills = Join-Path $env:USERPROFILE "$client\skills"
+    New-Item -ItemType Directory -Force -Path $skills | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $skills 'joinquant-skill') -Target $PROJECT_DIR
+}
 ```
 
 junction 不占空间，编辑主目录两边自动同步。
@@ -46,7 +46,7 @@ junction 不占空间，编辑主目录两边自动同步。
 ### 方式 2：git clone 到 IDE skills 目录
 
 ```powershell
-cd "C:\Users\$env:USERNAME\.claude\skills"
+Set-Location "$env:USERPROFILE\.claude\skills"
 git clone https://github.com/gaaiyun/joinquant-skill.git
 ```
 
@@ -74,7 +74,7 @@ Cursor / Claude Code 会自动读 SKILL.md 路由到对应的 references 和模�
 ### 列出可用模板
 
 ```powershell
-cd D:\projects\joinquant-skill           # 替换成你 clone 的路径
+Set-Location -LiteralPath $PROJECT_DIR
 python scripts\strategy_scaffold.py --list
 ```
 
@@ -85,7 +85,7 @@ python scripts\strategy_scaffold.py --list
 python scripts\strategy_scaffold.py --type basic --output my_strategy.py
 
 # 自定义参数
-python scripts\strategy_scaffold.py --type rotation --security 510500.XSHG --hold-num 5 --output etf_strategy.py
+python scripts\strategy_scaffold.py --type rotation --hold-num 5 --output etf_strategy.py
 
 # 直接打印不写文件
 python scripts\strategy_scaffold.py --type momentum
@@ -109,7 +109,7 @@ python scripts\strategy_lint.py my_strategy.py --json
 
 ```powershell
 python scripts\api_search.py get_price          # 搜函数名
-python scripts\api_search.py 平行趋势           # 搜中文
+python scripts\api_search.py 复权           # 搜中文
 python scripts\api_search.py --regex "set_\w+"  # 正则
 python scripts\api_search.py --context 10 fq    # 更多上下文
 ```
@@ -117,11 +117,11 @@ python scripts\api_search.py --context 10 fq    # 更多上下文
 ## 6. 跑测试
 
 ```powershell
-pip install pytest
+python -m pip install -r requirements-dev.txt
 python -m pytest tests -v
 ```
 
-应该看到全部测试 PASS；当前版本已包含因子库、factor_lab、research_importer、MCP server 与生成策略语义回归测试。
+未安装 MCP SDK 时将跳过服务注册和 stdio 测试。如需运行这两项，先执行 `python -m pip install "mcp>=1.12,<2"`。
 
 默认测试不访问外网，也不要求聚宽账号。需要额外跑真实外部接口时，先确认可选依赖和账号状态，再显式开启：
 
@@ -134,12 +134,11 @@ $env:JQSKILL_ENABLE_JQDATA_LIVE = "1"
 python -m pytest tests\test_optional_live_integrations.py -q
 ```
 
-## 7. 完整流程示例：从想法到上线
+## 7. 完整流程示例：从模板到平台回测
 
 ```powershell
 # 步骤 1：根据想法生成骨架
 python scripts\strategy_scaffold.py --type rotation `
-  --security 000300.XSHG `
   --hold-num 3 `
   --output my_etf_strategy.py
 
@@ -182,7 +181,7 @@ Get-Content my_etf_strategy.py | Set-Clipboard
 
 确认 junction 已建：
 ```powershell
-ls "C:\Users\$env:USERNAME\.cursor\skills\joinquant-skill"
+Get-ChildItem -LiteralPath "$env:USERPROFILE\.cursor\skills\joinquant-skill"
 ```
 
 应该列出主项目内容。如果是空，重做 junction。
@@ -193,20 +192,21 @@ ls "C:\Users\$env:USERNAME\.cursor\skills\joinquant-skill"
 - 检查回测开始时间是否合理（太早可能数据不全）
 - 检查初始资金是否够买你的标的（A 股一手 100 股，10 元股票一手 1000 元）
 
-### 删除 junction（不影响主项目）
+### 核对目录链接
+
+移除链接前先确认 LinkType 为 Junction，Target 指向预期仓库。不要删除目标仓库。
 
 ```powershell
-cmd /c rmdir "C:\Users\$env:USERNAME\.cursor\skills\joinquant-skill"
-cmd /c rmdir "C:\Users\$env:USERNAME\.claude\skills\joinquant-skill"
+Get-Item -LiteralPath "$env:USERPROFILE\.cursor\skills\joinquant-skill" | Select-Object LinkType, Target
 ```
 
 ## 9. 进一步学习
 
 - [`SKILL.md`](./SKILL.md) — Cursor / Claude Code skill 完整说明
-- [`README.md`](./README.md) — 项目介绍 + 与同类项目对比
+- [`README.md`](./README.md) — 功能、架构、示例与使用边界
 - [`references/`](./references/) — 14 个 API 类别详解（progressive disclosure）
-- [`templates/`](./templates/) — 5 个生产可用策略模板
-- [`api文档/api.txt`](./api文档/api.txt) — 聚宽官方完整 API 文档原始备份
+- [`templates/`](./templates/) — 5 个策略模板
+- [`api文档/api.txt`](./api文档/api.txt) — 聚宽 API 文档快照
 
 外部资源：
 - [聚宽官网](https://www.joinquant.com)

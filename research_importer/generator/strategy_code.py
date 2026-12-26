@@ -6,6 +6,7 @@ research_importer/generator/strategy_code.py — ExtractedStrategy → 聚宽策
 """
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 from typing import Optional
@@ -25,8 +26,7 @@ Native jqfactor mapping: {native_id_table}
 """
 from jqdata import *
 from jqfactor import get_factor_values
-import pandas as pd
-import numpy as np
+import pandas as pd{numpy_import}
 
 
 def initialize(context):
@@ -84,6 +84,8 @@ def _compute_factor_scores(context, stocks):
     scores = pd.Series(0.0, index=stocks)
     valid_factor_count = 0
     for fname, direction in {factor_directions}.items():
+        if g.factor_weights[fname] == 0:
+            continue
         if fname not in df.columns:
             log.warn('factor %s missing, skip it' % fname)
             continue
@@ -105,7 +107,12 @@ def _compute_factor_scores(context, stocks):
 def rebalance(context):
     """调仓主入口。"""
     stocks = _get_universe(context)
+    if not stocks:
+        return
     scores = _compute_factor_scores(context, stocks)
+    if scores.empty:
+        log.warn('No valid factor scores, skip rebalance')
+        return
     target = scores.sort_values(ascending=False).head(g.hold_num).index.tolist()
 
     # 平掉不在目标里的持仓
@@ -212,6 +219,11 @@ def build_strategy_code(
     allow_placeholders: bool = False,
 ) -> str:
     """从 ExtractedStrategy 生成聚宽策略代码（不写盘）。"""
+    if type(hold_num) is not int or hold_num <= 0:
+        raise ValueError("hold_num 必须是正整数")
+    if not strategy.primary_factors:
+        raise ValueError("primary_factors 至少需要一个主要因子")
+
     universe_code = _resolve_universe_code(strategy.universe or "")
     benchmark = strategy.benchmark or universe_code
     schedule = _SCHEDULE_SNIPPETS.get(strategy.rebalance_freq, _SCHEDULE_SNIPPETS["monthly"])
@@ -223,9 +235,17 @@ def build_strategy_code(
     factor_names: list[str] = []
 
     for f in strategy.primary_factors:
+        if not isinstance(f.name, str) or not f.name.strip():
+            raise ValueError("主要因子 name 必须是非空字符串")
+        if f.direction not in ("ascending", "descending"):
+            raise ValueError(f"因子 {f.name!r} 的 direction 必须为 ascending 或 descending")
+        weight = f.weight if f.weight is not None else 1.0
+        if type(weight) not in (int, float) or not math.isfinite(weight):
+            raise ValueError(f"因子 {f.name!r} 的 weight 必须是有限数值")
+
         raw_slug = _slugify(f.name) or "unnamed_factor"
         slug = _make_unique_slug(raw_slug, set(weights))
-        weights[slug] = f.weight if f.weight is not None else 1.0
+        weights[slug] = weight
         directions[slug] = f.direction
         native_id = _resolve_native_id(slug)
         native_ids[slug] = native_id
@@ -242,7 +262,9 @@ def build_strategy_code(
         factor_names.append(slug)
 
     # 归一化权重
-    total = sum(abs(w) for w in weights.values()) or 1.0
+    total = sum(abs(w) for w in weights.values())
+    if not total or not math.isfinite(total):
+        raise ValueError("主要因子 weight 的绝对值之和必须为正且有限")
     weights = {k: round(v / total, 4) for k, v in weights.items()}
 
     source_line = f"研报来源：{strategy.source}" if strategy.source else ""
@@ -258,6 +280,7 @@ def build_strategy_code(
         source_line=source_line,
         factor_names=", ".join(factor_names),
         native_id_table=native_id_table,
+        numpy_import="\nimport numpy as np" if compute_blocks else "",
         benchmark=benchmark,
         hold_num=hold_num,
         factor_weights=repr(weights),
@@ -279,13 +302,13 @@ def write_strategy(
 ) -> Path:
     """生成 strategy.py + _meta.yaml 到 output_dir。"""
     out = Path(output_dir)
-    out.mkdir(parents=True, exist_ok=True)
 
     code = build_strategy_code(
         strategy,
         hold_num=hold_num,
         allow_placeholders=allow_placeholders,
     )
+    out.mkdir(parents=True, exist_ok=True)
     code_path = out / "strategy.py"
     code_path.write_text(code, encoding="utf-8")
 
@@ -295,7 +318,7 @@ def write_strategy(
         f"universe: {strategy.universe!r}",
         f"rebalance_freq: {strategy.rebalance_freq}",
         f"benchmark: {(strategy.benchmark or '')!r}",
-        f"primary_factors:",
+        "primary_factors:",
     ]
     for f in strategy.primary_factors:
         meta_lines.append(f"  - name: {f.name}")

@@ -1,0 +1,6 @@
+extend = "../templates/ruff.toml"
+
+[lint.per-file-ignores]
+"case-research-replication/sample_strategy.py" = ["F403"]
+# 故意调用不存在的 API，供 strategy_lint 的反例测试使用。
+"bad-strategy-for-lint-test.py" = ["F821", "F841", "F401"]

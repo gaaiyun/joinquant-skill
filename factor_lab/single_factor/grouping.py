@@ -13,6 +13,8 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from . import _align_panels
+
 
 @dataclass
 class GroupingReport:
@@ -38,20 +40,21 @@ def grouping_backtest(
     ----------
     factor_panel : DataFrame[date × stock]，因子值。
     forward_returns : DataFrame[date × stock]，前向收益（已对齐）。
-    n_groups : 分组数（5 = quintile, 10 = decile）。
+    n_groups : 分组数，至少 2 组。每期有效样本少于每组 5 个或因子值全相同则跳过。
     periods_per_year : 用于年化（日 = 252, 周 = 52, 月 = 12）。
     """
-    common_idx = factor_panel.index.intersection(forward_returns.index)
-    common_cols = factor_panel.columns.intersection(forward_returns.columns)
-    factor_panel = factor_panel.loc[common_idx, common_cols]
-    forward_returns = forward_returns.loc[common_idx, common_cols]
+    if n_groups < 2:
+        raise ValueError("n_groups 必须至少为 2")
+    if periods_per_year <= 0:
+        raise ValueError("periods_per_year 必须为正数")
+    factor_panel, forward_returns = _align_panels(factor_panel, forward_returns)
 
     group_ret_rows = []
     for date in factor_panel.index:
         f = factor_panel.loc[date]
         r = forward_returns.loc[date]
         aligned = pd.concat([f.rename("f"), r.rename("r")], axis=1).dropna()
-        if len(aligned) < n_groups * 5:
+        if len(aligned) < n_groups * 5 or aligned["f"].nunique() < 2:
             group_ret_rows.append({f"group_{g + 1}": np.nan for g in range(n_groups)})
             continue
         aligned["group"] = pd.qcut(
@@ -76,7 +79,7 @@ def grouping_backtest(
     # 单调性：组号 vs 各组期间平均收益的 spearman
     mean_per_group = group_returns.mean()
     group_idx = np.arange(1, n_groups + 1, dtype=float)
-    if mean_per_group.notna().sum() >= 2:
+    if mean_per_group.nunique() >= 2:
         monotonicity = float(pd.Series(group_idx).corr(
             mean_per_group.reset_index(drop=True), method="spearman"
         ))

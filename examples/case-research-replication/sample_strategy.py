@@ -11,7 +11,6 @@ Native jqfactor mapping: roe_ttm=ROE_TTM, ret_12m_skip_1m=MOMENTUM, pe_ttm_inver
 from jqdata import *
 from jqfactor import get_factor_values
 import pandas as pd
-import numpy as np
 
 
 def initialize(context):
@@ -69,6 +68,8 @@ def _compute_factor_scores(context, stocks):
     scores = pd.Series(0.0, index=stocks)
     valid_factor_count = 0
     for fname, direction in {'roe_ttm': 'ascending', 'ret_12m_skip_1m': 'ascending', 'pe_ttm_inverse': 'ascending'}.items():
+        if g.factor_weights[fname] == 0:
+            continue
         if fname not in df.columns:
             log.warn('factor %s missing, skip it' % fname)
             continue
@@ -90,7 +91,12 @@ def _compute_factor_scores(context, stocks):
 def rebalance(context):
     """调仓主入口。"""
     stocks = _get_universe(context)
+    if not stocks:
+        return
     scores = _compute_factor_scores(context, stocks)
+    if scores.empty:
+        log.warn('No valid factor scores, skip rebalance')
+        return
     target = scores.sort_values(ascending=False).head(g.hold_num).index.tolist()
 
     # 平掉不在目标里的持仓

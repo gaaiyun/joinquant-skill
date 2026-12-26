@@ -28,7 +28,7 @@ def initialize(context):
 
 
 def rebalance(context):
-    date = context.current_dt.strftime('%Y-%m-%d')
+    date = context.previous_date
     stocks = get_index_stocks(INDEX, date)
     stocks = filter_paused_and_st(stocks, date)
 
@@ -38,20 +38,25 @@ def rebalance(context):
     scored = score_stocks(stocks, date)
     target = scored.nlargest(HOLD_NUM).index.tolist()
 
+    current = get_current_data()
     for s in context.portfolio.positions:
         if s not in target:
+            quote = current[s]
+            if quote.paused or quote.last_price <= quote.low_limit:
+                continue
             order_target(s, 0)
             log.info('调出 %s' % s)
 
     weight = 1.0 / HOLD_NUM
     for s in target:
+        quote = current[s]
+        if quote.paused or not (quote.low_limit < quote.last_price < quote.high_limit):
+            continue
         order_target_value(s, context.portfolio.total_value * weight)
 
 
 def score_stocks(stocks, date):
     """多因子综合打分：PE倒数（低估值）+ 小市值 + 动量"""
-    import pandas as pd
-
     factors = get_factor_values(
         securities=stocks,
         factors=['pe_ratio', 'market_cap'],

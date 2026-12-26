@@ -1,14 +1,9 @@
 """research_importer/ 测试 — schema / prompts / generator。"""
 from __future__ import annotations
 
-import json
-import sys
 from pathlib import Path
 
 import pytest
-
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
 
 from research_importer.parser.schema import ExtractedFactor, ExtractedStrategy
 from research_importer.parser.prompts import build_extract_prompt, build_review_prompt
@@ -103,6 +98,7 @@ def test_build_strategy_code_compiles():
     assert "def rebalance" in code
     assert "roe_ttm" in code
     assert "ret_12m_skip_1m" in code
+    assert "import numpy as np" not in code
 
 
 def test_build_strategy_code_passes_lint():
@@ -138,6 +134,36 @@ def test_build_strategy_code_uses_target_value_rebalancing():
     assert "order_value(s, cash_per_stock)" not in code
 
 
+@pytest.mark.parametrize("hold_num", [0, -1, 1.5, True])
+def test_codegen_requires_positive_integer_hold_num(hold_num):
+    with pytest.raises(ValueError, match="hold_num"):
+        build_strategy_code(_sample_strategy(), hold_num=hold_num)
+
+
+def test_codegen_requires_primary_factors_even_for_placeholders():
+    with pytest.raises(ValueError, match="primary_factors"):
+        build_strategy_code(ExtractedStrategy.from_dict({}), allow_placeholders=True)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("name", None), ("name", " "), ("direction", "asc"),
+    ("weight", "0.5"), ("weight", True), ("weight", float("nan")), ("weight", float("inf")),
+])
+def test_codegen_rejects_invalid_factor_fields(field, value):
+    strategy = _sample_strategy()
+    setattr(strategy.primary_factors[0], field, value)
+    with pytest.raises(ValueError, match=field):
+        build_strategy_code(strategy)
+
+
+def test_codegen_rejects_zero_total_weight():
+    strategy = _sample_strategy()
+    for factor in strategy.primary_factors:
+        factor.weight = 0
+    with pytest.raises(ValueError, match="weight"):
+        build_strategy_code(strategy)
+
+
 def test_schedule_snippets_use_documented_joinquant_time_format():
     """调度时间应使用项目文档/模板里的 HH:MM 或语义时间格式。"""
     for freq in ("daily", "weekly", "monthly", "quarterly", "ad_hoc"):
@@ -169,6 +195,7 @@ def test_build_strategy_code_uses_manual_ret_5d_without_zero_placeholder():
     code = build_strategy_code(s)
     assert "get_price(" in code
     assert "count=6" in code
+    assert "import numpy as np" in code
     assert "df['ret_5d'] = pd.Series(0.0" not in code
     assert "TODO: replace" not in code
 
@@ -193,6 +220,9 @@ def test_build_strategy_code_rejects_unknown_non_native_factor():
     )
     with pytest.raises(ValueError, match="custom_alpha_999"):
         build_strategy_code(s)
+    code = build_strategy_code(s, allow_placeholders=True)
+    assert "import numpy as np" in code
+    assert "df['custom_alpha_999'] = pd.Series(np.nan" in code
 
 
 def test_generated_strategy_mock_runtime_rebalances_target_values(monkeypatch):
@@ -279,6 +309,12 @@ def test_generated_strategy_mock_runtime_rebalances_target_values(monkeypatch):
     assert ("order_target", "000003.XSHE", 0) in orders
     assert ("order_target_value", "000001.XSHE", 50000.0) in orders
     assert ("order_target_value", "000002.XSHE", 50000.0) in orders
+
+    # 数据源本次未返回任何因子时，应保留原持仓。
+    orders.clear()
+    namespace["get_factor_values"] = lambda **kwargs: {}
+    namespace["rebalance"](context)
+    assert orders == []
 
 
 def test_write_strategy_creates_files(tmp_path: Path):

@@ -1,15 +1,9 @@
 """factor_lab/ 测试 — IC / grouping。"""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import numpy as np
 import pandas as pd
 import pytest
-
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
 
 from factor_lab import compute_ic, grouping_backtest, ic_decay
 
@@ -73,14 +67,56 @@ def test_ic_invalid_method_raises():
         compute_ic(factor, ret, method="foo")  # type: ignore[arg-type]
 
 
-def test_ic_handles_misaligned_panels():
-    """factor 和 returns 列不完全重合时应 work（取交集）。"""
+@pytest.mark.parametrize("stop", [3, 4])
+def test_ic_handles_misaligned_panels(stop):
+    """等尺寸面板也要按日期和股票标签取交集。"""
     factor, ret = _make_synthetic_data(n_stocks=50)
-    # 给 ret 加上 factor 没有的列
-    ret = ret.copy()
-    ret["NEW_STOCK.XSHG"] = np.random.randn(len(ret))
-    r = compute_ic(factor, ret)
-    assert r.ic_total_n > 0
+    report = compute_ic(factor.iloc[:stop, :-1], ret.iloc[1:5, :0:-1], method="pearson")
+    expected = factor.iloc[1:stop, 1:-1].corrwith(ret.iloc[1:stop, 1:-1], axis=1)
+    pd.testing.assert_series_equal(report.ic_series, expected.rename("ic"))
+
+
+@pytest.mark.parametrize("analyze", [compute_ic, grouping_backtest])
+def test_reject_duplicate_panel_labels(analyze):
+    factor, ret = _make_synthetic_data()
+    with pytest.raises(ValueError, match="日期"):
+        analyze(factor.iloc[[0, 0]], ret.iloc[:2])
+    # 24 个不同的股票代码不能靠重复列达到五分组的 25 个样本门槛。
+    with pytest.raises(ValueError, match="股票"):
+        analyze(factor.iloc[:2], ret.iloc[:2, [0, *range(24)]])
+
+
+@pytest.mark.parametrize("method", ["pearson", "spearman"])
+def test_ic_statistics_match_cross_section_formula(method):
+    factor, ret = _make_synthetic_data()
+    factor, ret = factor.iloc[:5, :10], ret.iloc[:5, :10]
+    report = compute_ic(factor, ret, method=method, forward_periods=5)
+    if method == "spearman":
+        factor, ret = factor.rank(axis=1), ret.rank(axis=1)
+    x = factor.sub(factor.mean(axis=1), axis=0).to_numpy()
+    y = ret.sub(ret.mean(axis=1), axis=0).to_numpy()
+    expected = (x * y).sum(axis=1) / np.sqrt((x * x).sum(axis=1) * (y * y).sum(axis=1))
+    ir = expected.mean() / expected.std(ddof=1)
+    np.testing.assert_allclose(report.ic_series, expected)
+    assert report.ic_mean == pytest.approx(expected.mean())
+    assert report.ic_std == pytest.approx(expected.std(ddof=1))
+    assert report.ic_ir == pytest.approx(ir)
+    assert report.ic_t_stat == pytest.approx(ir * np.sqrt(len(expected)))
+    assert report.ic_win_rate == pytest.approx((expected > 0).mean())
+    assert report.annualized_ir(250) == pytest.approx(ir * np.sqrt(250 / 5))
+
+
+def test_ic_insufficient_observations():
+    factor, ret = _make_synthetic_data()
+    factor, ret = factor.iloc[:1, :10], ret.iloc[:1, :10]
+    one = compute_ic(factor, ret)
+    assert one.ic_total_n == 1
+    assert np.isnan(one.ic_std) and np.isnan(one.ic_ir) and np.isnan(one.ic_t_stat)
+    for panel in (factor.iloc[:, :9], factor - factor, factor.iloc[:0]):
+        report = compute_ic(panel, ret)
+        assert report.ic_series.empty
+        assert report.ic_total_n == report.ic_positive_n == 0
+        assert np.isnan(report.ic_mean) and np.isnan(report.ic_win_rate)
 
 
 # ---------------------------------------------------------------------------
@@ -102,6 +138,13 @@ def test_ic_decay():
     assert "ic_mean" in decay.columns
     # 信号衰减：horizon 1 的 IC 应当大于 horizon 20 的
     assert decay.loc[1, "ic_mean"] > decay.loc[20, "ic_mean"]
+
+
+def test_ic_decay_empty_horizons_preserves_schema():
+    factor, _ = _make_synthetic_data()
+    decay = ic_decay(factor, {})
+    assert decay.empty and decay.index.name == "horizon"
+    assert list(decay.columns) == ["ic_mean", "ic_ir", "ic_t_stat", "n"]
 
 
 # ---------------------------------------------------------------------------
@@ -137,3 +180,53 @@ def test_grouping_returns_correct_shape():
     r = grouping_backtest(factor, ret, n_groups=5)
     assert r.group_returns.shape[1] == 5
     assert r.group_cumulative.shape == r.group_returns.shape
+
+
+def test_grouping_equal_weights_compounding_and_annualization():
+    factor, ret = _make_synthetic_data()
+    factor, ret = factor.iloc[:3, :25], ret.iloc[:3, :25]
+    report = grouping_backtest(factor, ret.iloc[:, ::-1], periods_per_year=12)
+    order = np.argsort(factor.to_numpy(), axis=1)
+    ordered = np.take_along_axis(ret.to_numpy(), order, axis=1)
+    groups = ordered.reshape(3, 5, 5).mean(axis=2)
+    spread = groups[:, -1] - groups[:, 0]
+    np.testing.assert_allclose(report.group_returns, groups)
+    np.testing.assert_allclose(report.group_cumulative, np.cumprod(1 + groups, axis=0) - 1)
+    np.testing.assert_allclose(report.long_short_returns, spread)
+    np.testing.assert_allclose(report.long_short_cumulative, np.cumprod(1 + spread) - 1)
+    ann = spread.mean() * 12
+    vol = spread.std(ddof=1) * np.sqrt(12)
+    assert report.annualized_long_short == pytest.approx(ann)
+    assert report.annualized_long_short_vol == pytest.approx(vol)
+    assert report.long_short_sharpe == pytest.approx(ann / vol)
+
+
+def test_grouping_skips_insufficient_or_constant_factor():
+    factor, ret = _make_synthetic_data()
+    factor, ret = factor.iloc[:2, :25], ret.iloc[:2, :25]
+    for panel in (factor.iloc[:, :24], factor - factor):
+        report = grouping_backtest(panel, ret)
+        assert report.group_returns.isna().all().all()
+        assert report.long_short_returns.isna().all()
+        assert np.isnan(report.monotonicity_score)
+        assert np.isnan(report.long_short_sharpe)
+
+
+@pytest.mark.filterwarnings("error")
+def test_constant_returns_have_no_correlation_or_sharpe():
+    factor, ret = _make_synthetic_data()
+    factor, ret = factor.iloc[:2, :25], ret.iloc[:2, :25]
+    zero = ret - ret
+    assert compute_ic(factor, zero).ic_series.empty
+    report = grouping_backtest(factor, zero)
+    assert report.annualized_long_short_vol == 0
+    assert np.isnan(report.monotonicity_score) and np.isnan(report.long_short_sharpe)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"n_groups": 0}, {"n_groups": 1}, {"periods_per_year": 0}, {"periods_per_year": -1},
+])
+def test_grouping_invalid_parameters(kwargs):
+    factor, ret = _make_synthetic_data()
+    with pytest.raises(ValueError, match=next(iter(kwargs))):
+        grouping_backtest(factor.iloc[:2], ret.iloc[:2], **kwargs)

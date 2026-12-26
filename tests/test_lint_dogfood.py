@@ -6,16 +6,13 @@
 """
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-
 from scripts.strategy_lint import lint_file
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # ---------------------------------------------------------------------------
 # templates/ — 全部模板应当 lint 通过（无 error）
@@ -66,9 +63,9 @@ def test_bad_example_lint_catches_expected_codes():
     codes = {i.code for i in report.issues}
     # 至少应当抓到这些：
     # JQ001 hallucination (set_initial_cash 等)
-    # JQ002 deprecated (set_universe)
+    # JQ002 deprecated (update_universe)
     # JQ004 before_trading_start 下单
-    expected_min = {"JQ001"}
+    expected_min = {"JQ001", "JQ002", "JQ004", "JQ008", "JQ009"}
     missing = expected_min - codes
     assert not missing, (
         f"反例文件应当抓到 {expected_min}，但缺 {missing}。"
@@ -91,18 +88,11 @@ def test_bad_example_reports_multiple_errors():
 # JQ005 strict mode — 新增的白名单检查
 # ---------------------------------------------------------------------------
 
-def test_strict_mode_on_clean_template_has_no_jq005():
-    """模板里的所有调用都应当在 KNOWN_APIS 或 builtin 列表里，strict mode 也不应报 JQ005。"""
-    if not TEMPLATE_PATHS:
-        pytest.skip("无模板")
-    # 用第一个模板做样本
-    report = lint_file(TEMPLATE_PATHS[0], strict=True)
-    jq005_codes = [i for i in report.issues if i.code == "JQ005"]
-    # 极端情况下模板里可能有用户自定义函数；只要数量很少就行
-    assert len(jq005_codes) <= 2, (
-        f"模板 {TEMPLATE_PATHS[0].name} 在 strict 模式下不该有 JQ005，实际:\n"
-        + "\n".join(f"  L{i.line}: {i.message}" for i in jq005_codes)
-    )
+@pytest.mark.parametrize("template", TEMPLATE_PATHS, ids=lambda p: p.stem)
+def test_strict_mode_on_clean_template(template: Path):
+    """链式 pandas 方法不应被当作聚宽 API，模板下单前应检查同一标的。"""
+    report = lint_file(template, strict=True)
+    assert not [i for i in report.issues if i.code in {"JQ005", "JQ008", "JQ009"}]
 
 
 def test_strict_mode_catches_unknown_api():
