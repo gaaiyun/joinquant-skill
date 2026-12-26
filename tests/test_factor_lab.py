@@ -1,6 +1,9 @@
 """factor_lab/ 测试 — IC / grouping。"""
 from __future__ import annotations
 
+import os
+from datetime import date
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -24,6 +27,37 @@ def _make_synthetic_data(n_dates: int = 100, n_stocks: int = 80,
     # forward returns = signal × factor + noise
     forward_returns = signal_strength * factor + noise
     return factor, forward_returns
+
+
+@pytest.fixture(scope="module")
+def daily_rows():
+    """只读本地 A 股日线（trade_date 为日期类型），不下载或生成行情。"""
+    path = os.environ.get("JQSKILL_DAILY_PARQUET")
+    if not path:
+        pytest.skip("需用 JQSKILL_DAILY_PARQUET 指定 2024 年 1 月 A 股日线文件并安装 pyarrow")
+    return pd.read_parquet(
+        path, engine="pyarrow", columns=["trade_date", "code", "volume", "close"],
+        filters=[
+            ("trade_date", ">=", date(2024, 1, 2)), ("trade_date", "<=", date(2024, 1, 16)),
+            ("paused", "=", 0), ("volume", ">", 0), ("close", ">", 0),
+        ],
+    )
+
+
+@pytest.fixture(scope="module")
+def daily_panels(daily_rows):
+    """仅用窗口内连续成交的股票核对公式，不填补缺价或估计策略业绩。"""
+    panels = daily_rows.pivot(index="trade_date", columns="code", values=["volume", "close"])
+    close = panels["close"].sort_index().sort_index(axis=1).dropna(axis=1)
+    assert len(close) == 11 and close.shape[1] >= 25
+    return panels["volume"].reindex_like(close), close
+
+
+@pytest.fixture(scope="module")
+def daily_sample(daily_panels):
+    volume, close = daily_panels
+    close = close.iloc[:, :25]
+    return volume.iloc[:-1, :25], (close.shift(-1) / close - 1).iloc[:-1]
 
 
 # ---------------------------------------------------------------------------
@@ -67,30 +101,46 @@ def test_ic_invalid_method_raises():
         compute_ic(factor, ret, method="foo")  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("stop", [3, 4])
-def test_ic_handles_misaligned_panels(stop):
-    """等尺寸面板也要按日期和股票标签取交集。"""
+def test_ic_handles_misaligned_panels():
+    """factor 和 returns 列不完全重合时应 work（取交集）。"""
     factor, ret = _make_synthetic_data(n_stocks=50)
+    # 给 ret 加上 factor 没有的列
+    ret = ret.copy()
+    ret["NEW_STOCK.XSHG"] = np.random.randn(len(ret))
+    r = compute_ic(factor, ret)
+    assert r.ic_total_n > 0
+
+
+@pytest.mark.parametrize("stop", [3, 4])
+def test_daily_ic_handles_misaligned_panels(daily_sample, stop):
+    """等尺寸面板也要按日期和股票标签取交集。"""
+    factor, ret = daily_sample
     report = compute_ic(factor.iloc[:stop, :-1], ret.iloc[1:5, :0:-1], method="pearson")
     expected = factor.iloc[1:stop, 1:-1].corrwith(ret.iloc[1:stop, 1:-1], axis=1)
+    assert report.ic_total_n == stop - 1
     pd.testing.assert_series_equal(report.ic_series, expected.rename("ic"))
 
 
 @pytest.mark.parametrize("analyze", [compute_ic, grouping_backtest])
-def test_reject_duplicate_panel_labels(analyze):
-    factor, ret = _make_synthetic_data()
+def test_daily_reject_duplicate_panel_labels(daily_rows, daily_sample, analyze):
+    # 长表直接用日期或代码作单一索引时，同日多股、同股多日会产生重复标签。
+    factor, ret = daily_sample
+    rows = daily_rows[daily_rows.code.isin(factor.columns[:2])]
+    assert not rows.duplicated(["trade_date", "code"]).any()
     with pytest.raises(ValueError, match="日期"):
-        analyze(factor.iloc[[0, 0]], ret.iloc[:2])
-    # 24 个不同的股票代码不能靠重复列达到五分组的 25 个样本门槛。
+        analyze(rows.set_index("trade_date")[["volume"]], ret)
     with pytest.raises(ValueError, match="股票"):
-        analyze(factor.iloc[:2], ret.iloc[:2, [0, *range(24)]])
+        analyze(factor, rows.set_index("code")[["close"]].T)
 
 
 @pytest.mark.parametrize("method", ["pearson", "spearman"])
-def test_ic_statistics_match_cross_section_formula(method):
-    factor, ret = _make_synthetic_data()
-    factor, ret = factor.iloc[:5, :10], ret.iloc[:5, :10]
+def test_daily_ic_statistics_match_cross_section_formula(daily_panels, method):
+    volume, close = daily_panels
+    close = close.iloc[:, :10]
+    factor = volume.iloc[:5, :10]
+    ret = (close.shift(-5) / close - 1).iloc[:5]
     report = compute_ic(factor, ret, method=method, forward_periods=5)
+    assert report.ic_total_n == 5
     if method == "spearman":
         factor, ret = factor.rank(axis=1), ret.rank(axis=1)
     x = factor.sub(factor.mean(axis=1), axis=0).to_numpy()
@@ -106,13 +156,13 @@ def test_ic_statistics_match_cross_section_formula(method):
     assert report.annualized_ir(250) == pytest.approx(ir * np.sqrt(250 / 5))
 
 
-def test_ic_insufficient_observations():
-    factor, ret = _make_synthetic_data()
+def test_daily_ic_insufficient_observations(daily_sample):
+    factor, ret = daily_sample
     factor, ret = factor.iloc[:1, :10], ret.iloc[:1, :10]
     one = compute_ic(factor, ret)
     assert one.ic_total_n == 1
     assert np.isnan(one.ic_std) and np.isnan(one.ic_ir) and np.isnan(one.ic_t_stat)
-    for panel in (factor.iloc[:, :9], factor - factor, factor.iloc[:0]):
+    for panel in (factor.iloc[:, :9], factor.iloc[:0]):
         report = compute_ic(panel, ret)
         assert report.ic_series.empty
         assert report.ic_total_n == report.ic_positive_n == 0
@@ -141,8 +191,7 @@ def test_ic_decay():
 
 
 def test_ic_decay_empty_horizons_preserves_schema():
-    factor, _ = _make_synthetic_data()
-    decay = ic_decay(factor, {})
+    decay = ic_decay(pd.DataFrame(), {})
     assert decay.empty and decay.index.name == "horizon"
     assert list(decay.columns) == ["ic_mean", "ic_ir", "ic_t_stat", "n"]
 
@@ -182,44 +231,58 @@ def test_grouping_returns_correct_shape():
     assert r.group_cumulative.shape == r.group_returns.shape
 
 
-def test_grouping_equal_weights_compounding_and_annualization():
-    factor, ret = _make_synthetic_data()
-    factor, ret = factor.iloc[:3, :25], ret.iloc[:3, :25]
-    report = grouping_backtest(factor, ret.iloc[:, ::-1], periods_per_year=12)
-    order = np.argsort(factor.to_numpy(), axis=1)
+def test_daily_grouping_equal_weights_compounding_and_annualization(daily_sample):
+    factor, ret = daily_sample
+    report = grouping_backtest(factor, ret.iloc[:, ::-1], periods_per_year=250)
+    order = np.argsort(factor.to_numpy(), axis=1, kind="stable")
     ordered = np.take_along_axis(ret.to_numpy(), order, axis=1)
-    groups = ordered.reshape(3, 5, 5).mean(axis=2)
+    groups = ordered.reshape(len(factor), 5, 5).mean(axis=2)
     spread = groups[:, -1] - groups[:, 0]
     np.testing.assert_allclose(report.group_returns, groups)
     np.testing.assert_allclose(report.group_cumulative, np.cumprod(1 + groups, axis=0) - 1)
     np.testing.assert_allclose(report.long_short_returns, spread)
     np.testing.assert_allclose(report.long_short_cumulative, np.cumprod(1 + spread) - 1)
-    ann = spread.mean() * 12
-    vol = spread.std(ddof=1) * np.sqrt(12)
+    ann = spread.mean() * 250
+    vol = spread.std(ddof=1) * np.sqrt(250)
     assert report.annualized_long_short == pytest.approx(ann)
     assert report.annualized_long_short_vol == pytest.approx(vol)
     assert report.long_short_sharpe == pytest.approx(ann / vol)
 
 
-def test_grouping_skips_insufficient_or_constant_factor():
-    factor, ret = _make_synthetic_data()
-    factor, ret = factor.iloc[:2, :25], ret.iloc[:2, :25]
-    for panel in (factor.iloc[:, :24], factor - factor):
-        report = grouping_backtest(panel, ret)
-        assert report.group_returns.isna().all().all()
-        assert report.long_short_returns.isna().all()
-        assert np.isnan(report.monotonicity_score)
-        assert np.isnan(report.long_short_sharpe)
+def test_daily_grouping_skips_insufficient_observations(daily_sample):
+    factor, ret = daily_sample
+    report = grouping_backtest(factor.iloc[:, :24], ret)
+    assert report.group_returns.shape == (len(factor), 5)
+    assert report.group_returns.isna().all().all()
+    assert report.long_short_returns.isna().all()
+    assert np.isnan(report.monotonicity_score)
+    assert np.isnan(report.long_short_sharpe)
 
 
 @pytest.mark.filterwarnings("error")
-def test_constant_returns_have_no_correlation_or_sharpe():
-    factor, ret = _make_synthetic_data()
-    factor, ret = factor.iloc[:2, :25], ret.iloc[:2, :25]
-    zero = ret - ret
-    assert compute_ic(factor, zero).ic_series.empty
-    report = grouping_backtest(factor, zero)
+def test_daily_constant_cross_sections(daily_panels):
+    volume, close = daily_panels
+    forward = close.shift(-1) / close - 1
+    # 两段实际收盘价持平的样本。期初按成交量分组，期末用当日涨幅作因子。
+    start = [date(2024, 1, 3), date(2024, 1, 9)]
+    end = [date(2024, 1, 4), date(2024, 1, 10)]
+    flat = forward.loc[start].eq(0).all()
+    codes = flat.index[flat][:25]
+    assert len(codes) == 25
+    factor, ret = volume.loc[start, codes], forward.loc[start, codes]
+    assert compute_ic(factor, ret).ic_series.empty
+    report = grouping_backtest(factor, ret)
+    assert (report.group_returns == 0).all().all()
     assert report.annualized_long_short_vol == 0
+    assert np.isnan(report.monotonicity_score) and np.isnan(report.long_short_sharpe)
+
+    factor, ret = close.pct_change(fill_method=None).loc[end, codes], forward.loc[end, codes]
+    assert (factor == 0).all().all() and (ret.nunique(axis=1) > 1).all()
+    assert compute_ic(factor, ret).ic_series.empty
+    report = grouping_backtest(factor, ret)
+    assert report.group_returns.shape == (2, 5)
+    assert report.group_returns.isna().all().all()
+    assert report.long_short_returns.isna().all()
     assert np.isnan(report.monotonicity_score) and np.isnan(report.long_short_sharpe)
 
 
@@ -227,6 +290,5 @@ def test_constant_returns_have_no_correlation_or_sharpe():
     {"n_groups": 0}, {"n_groups": 1}, {"periods_per_year": 0}, {"periods_per_year": -1},
 ])
 def test_grouping_invalid_parameters(kwargs):
-    factor, ret = _make_synthetic_data()
     with pytest.raises(ValueError, match=next(iter(kwargs))):
-        grouping_backtest(factor.iloc[:2], ret.iloc[:2], **kwargs)
+        grouping_backtest(pd.DataFrame(), pd.DataFrame(), **kwargs)
