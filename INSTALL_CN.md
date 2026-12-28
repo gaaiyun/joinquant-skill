@@ -4,7 +4,7 @@
 
 ## 作为项目技能安装
 
-从准备写策略的项目根目录执行，按客户端任选一条。Git 会创建所需的子目录。也可以从 [GitHub Releases](https://github.com/gaaiyun/joinquant-skill/releases) 下载 `joinquant-skill-2.4.0.zip`，将解压出的整个 `joinquant-skill` 文件夹放入下方对应的 `skills` 目录。若已安装，请先核对现有版本，避免重复安装同名技能。
+从准备写策略的项目根目录执行，按客户端任选一条。Git 会创建所需的子目录。也可以从 [GitHub Releases](https://github.com/gaaiyun/joinquant-skill/releases) 下载 `joinquant-skill-2.4.1.zip`，将解压出的整个 `joinquant-skill` 文件夹放入下方对应的 `skills` 目录。若已安装，请先核对现有版本，避免重复安装同名技能。
 
 **Codex**
 

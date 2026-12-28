@@ -23,7 +23,7 @@ python scripts/strategy_lint.py .tmp/rotation.py --strict
 
 ## 在聚宽运行
 
-打开[策略回测](https://www.joinquant.com/algorithm/index/list)，选择「新建策略 → 空白模版」，粘贴全部代码。设置 Python 3、日期、资金和频率。按[公开案例](examples/case-etf-rotation/README.md)复现时，使用 2018-01-01 至 2025-12-31、10 万元、每天。
+打开[策略回测](https://www.joinquant.com/algorithm/index/list)，选择「新建策略 → 空白模版」，粘贴全部代码。设置 Python 3、回测起止日期、初始资金和运行频率。对照[ETF 轮动示例](examples/case-etf-rotation/README.md)试跑时，选择 Python 3、每天频率和相应初始资金（如 100,000 元）。
 
 「编译运行」适合调试，对应 `simple_backtest`。「运行回测」对应 `full_backtest`，等待状态显示「回测完成」，再读取收益和交易详情。详见[平台 FAQ](https://www.joinquant.com/faq)和[运行参数](api文档/api.txt#L2159)。报错时在「日志输出 → 错误日志」查看最后一条异常和对应源码行。若聚宽环境中 `sum(weights.values())` 返回字典视图，可改用 `sum(list(weights.values()))`。
 
