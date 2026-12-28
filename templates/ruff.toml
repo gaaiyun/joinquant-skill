@@ -5,6 +5,7 @@ builtins = [
     "run_weekly", "run_monthly", "attribute_history", "get_price",
     "get_current_data", "get_index_stocks", "order", "order_target",
     "order_value", "order_target_value", "get_trades", "MarketOrderStyle",
+    "valuation", "get_fundamentals", "query",
 ]
 
 [lint.per-file-ignores]

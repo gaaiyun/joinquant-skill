@@ -1,38 +1,41 @@
 <p align="center">
-  <img src="assets/joinquant-skill-logo.svg" width="180" alt="JoinQuant Skill 项目标识">
+  <img src="assets/joinquant-skill-logo.svg" width="112" alt="JoinQuant Skill">
 </p>
 
 <h1 align="center">聚宽策略助手 · JoinQuant Skill</h1>
 
+<p align="center"><strong>用自然语言生成可在聚宽运行的 Python 策略，按 API 原文核对函数和参数，减少编程助手误用接口。</strong></p>
+
+<p align="center">A Python toolkit for JoinQuant strategy generation, API lookup and static checks.<br>Agent Skills · MCP · CLI</p>
+
 <p align="center">
   <a href="https://github.com/gaaiyun/joinquant-skill/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/gaaiyun/joinquant-skill/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://www.python.org/"><img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&amp;logoColor=white"></a>
-  <a href="references/"><img alt="14 API references" src="https://img.shields.io/badge/references-14-0a7f73"></a>
-  <a href="templates/"><img alt="5 strategy templates" src="https://img.shields.io/badge/templates-5-0969da"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-2ea44f.svg"></a>
-  <a href="https://github.com/gaaiyun/joinquant-skill"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/gaaiyun/joinquant-skill?style=flat&amp;logo=github"></a>
 </p>
-
-通过编程助手用自然语言描述策略，生成可粘贴到聚宽编辑器的 Python 文件。命令行、Agent Skill 和 MCP 共用模板与检查规则。命令行查 API、生成代码和检查策略只需 Python 标准库。
 
 <p align="center">
+  <a href="https://github.com/gaaiyun/joinquant-skill/releases">下载 2.4.0</a> ·
   <a href="#3-分钟快速上手">快速上手</a> ·
-  <a href="#聚宽在线回测">在线回测</a> ·
   <a href="INSTALL_CN.md">安装 Skill 与 MCP</a> ·
-  <a href="#功能">功能</a> ·
+  <a href="#聚宽在线回测">复现回测</a> ·
   <a href="#技术架构">架构</a> ·
-  <a href="#已知边界">边界</a>
+  <a href="#常见问题">常见问题</a>
 </p>
+
+[![三个公开模板的聚宽费后回测结果，区间和基准分别列示](assets/backtests.svg)](#聚宽在线回测)
+
+三份策略都在聚宽运行时计算排名。ETF 案例覆盖八年，两个股票案例只覆盖 2025 年，当年均落后中证 800。区间不同，累计收益不宜直接比较。历史回测不代表未来表现。
 
 ## 3 分钟快速上手
 
-**直接试用**　打开[完整策略源码](examples/case-etf-rotation/strategy.py)，复制到[聚宽策略回测](https://www.joinquant.com/algorithm/index/list)的新建空白策略中。运行参数见[下方](#聚宽在线回测)。
+**1. 选择入口**　用 Codex、Claude Code 或 Cursor 时，按[安装指南](INSTALL_CN.md)把整个技能目录放入项目。只想在聚宽试跑，可直接打开[六只 ETF 策略源码](examples/case-etf-rotation/strategy.py)，跳到第 3 步。
 
-**用编程助手生成**　按[安装指南](INSTALL_CN.md)将仓库放进客户端的技能目录，然后发送这段需求。
+**2. 生成并检查**　在编程助手中选择 `joinquant-skill`，发送以下需求。
 
-> 用 joinquant-skill 写一个聚宽 ETF 轮动策略。用模板里的沪深 300、中证 500、创业板、黄金、国债和纳指六只 ETF，按截至前一交易日的 20 日动量取前两只，每周首个交易日 09:31 等权调仓。保留费用、滑点和整手限制，给我单文件源码、严格检查结果和回测设置。
+> 用模板里的六只 ETF，按截至上一交易日的 20 日涨幅选前两只，每周首个交易日 09:31 等权调仓。请生成聚宽单文件策略，保留费用、滑点和整手限制，执行严格检查并给出回测设置。
 
-**用命令行复现**　需要 Git 和 Python 3.10+。从源码压缩包安装时，解压后进入仓库目录，直接执行两条 Python 命令。
+也可以在终端复现。只需 Python 3.10+ 标准库。已解压[发布包](https://github.com/gaaiyun/joinquant-skill/releases)的用户进入 `joinquant-skill` 目录后，从第一条 Python 命令开始。
 
 ```shell
 git clone https://github.com/gaaiyun/joinquant-skill.git
@@ -41,25 +44,21 @@ python scripts/strategy_scaffold.py --type rotation --lookback 20 --hold-num 2 -
 python scripts/strategy_lint.py .tmp/rotation.py --strict
 ```
 
-检查输出应包含 `PASSED`。生成的 `.tmp/rotation.py` 与[回测案例](examples/case-etf-rotation/)的代码一致。改成三只 ETF 选两只时，只需更换标的池。
-
-```shell
-python scripts/strategy_scaffold.py --type rotation --etf-pool 510300.XSHG,510500.XSHG,159915.XSHE --hold-num 2 -o .tmp/three.py
-```
+**3. 运行回测**　确认检查输出包含 `PASSED`。在[聚宽我的策略](https://www.joinquant.com/algorithm/index/list)选择「新建策略 → 空白模版」，粘贴 `.tmp/rotation.py` 全部代码。选择 **Python 3、每天、100,000 元、2018-01-01 至 2025-12-31**，点击「运行回测」。聚宽需要登录，完整回测耗时另计。
 
 ## 聚宽在线回测
 
-在[我的策略](https://www.joinquant.com/algorithm/index/list)选择「新建策略 → 空白模版」，粘贴六只 ETF 版本的全部代码。选择 Python 3、每天、初始资金 100,000 元，起止日期为 **2018-01-01 至 2025-12-31**。点击「运行回测」，等待状态变为「回测完成」。[编译运行和运行回测的区别](https://www.joinquant.com/faq)
+### 六只 ETF 周轮动
 
-| 策略累计收益 | 沪深 300 累计收益 | 策略年化收益 | 最大回撤 | 夏普比率 | 年单边换手 |
-|---:|---:|---:|---:|---:|---:|
-| +151.96% | +14.86% | +12.63% | 22.62% | 0.468 | 14.76 倍 |
+候选池覆盖沪深 300、中证 500、创业板、黄金、国债和纳指。策略用 21 个收盘价计算 20 日涨幅，持有前两只。结果页显示累计收益 **+151.96%**、年化 **+12.63%**、夏普比率 **0.468**。同期沪深 300 收益 +14.86%。
 
-这组数字来自聚宽完整历史回测，适用于上述代码和参数。**最大回撤发生在 2018-01-24 至 2018-11-26**。策略每周最多调仓一次，仍产生了 826 笔成交。评估交易成本时要看成交金额，不能只看调仓频率。
+| 对账位置 | 本次运行可核对的记录 |
+|---|---|
+| 日志输出 | 首期信号截止 2017-12-29。期末累计 410 次调仓、826 笔成交，年单边换手 14.76 倍 |
+| 交易详情 | 2018-01-02 09:31 买入 300ETF 12,200 份、黄金 ETF 18,300 份，手续费分别为 15.00 元和 14.96 元 |
+| 收益概述 | 最大回撤 22.62%，发生在 2018-01-24 至 2018-11-26 |
 
-- **日志输出**　第一期使用截至 2017-12-29 的日线。末日汇总显示 410 次调仓、826 笔成交。
-- **交易详情**　2018-01-02 09:31 首次买入 300ETF 12,200 份、黄金 ETF 18,300 份。信号、委托和成交可分别核对。
-- **复现口径**　使用动态复权，开启未来数据检查，基金双边佣金万三、每笔最低 5 元，滑点设为 `PriceRelatedSlippage(0.00246)`。详见[费用、成交明细与对账步骤](examples/case-etf-rotation/README.md)。
+[查看策略、成本假设、源码指纹与对账步骤](examples/case-etf-rotation/README.md)
 
 <details>
 <summary>股票案例 · 中证 800 周动量，如何查出回测完成后的拒单</summary>
@@ -81,7 +80,25 @@ python scripts/strategy_lint.py .tmp/market.py --strict
 
 </details>
 
-历史回测不代表未来表现。更换标的、区间或成本假设后，请重新回测。
+<details>
+<summary>多因子案例 · 用历史估值与行情按月重选中证 800 成分股</summary>
+
+[多因子模板](templates/02-multi-factor.py)在每月首个交易日 09:31 取上一交易日的指数成分股与估值，剔除停牌、ST、非正市盈率和数据不完整的股票。按市盈率倒数、小市值和 20 日动量的百分位分别赋权 40%、30%、30%，选择总分前十。
+
+```shell
+python scripts/strategy_scaffold.py --type multi-factor --universe 000906.XSHG --hold-num 10 -o .tmp/multifactor.py
+python scripts/strategy_lint.py .tmp/multifactor.py --strict
+```
+
+聚宽设置为 2025-01-01 至 2025-12-31、Python 3、每天、100,000 元。双边佣金万三，每笔最低 5 元，卖出印花税万五，滑点参数 0.00246。
+
+| 策略累计收益 | 中证 800 累计收益 | 最大回撤 | 夏普比率 | 成交笔数 | 年单边换手 |
+|---:|---:|---:|---:|---:|---:|
+| +13.06% | +20.89% | 10.46% | 0.582 | 174 | 7.76 倍 |
+
+2025-01-02 首期使用截至 2024-12-31 的数据，共 716 只参与排名。首笔买入 `002867.XSHE` 600 股，成交价 14.66 元，手续费 5 元。可先核对日志中的参与排名数量，再核对交易详情。最大回撤发生在 2025-02-26 至 2025-04-07。
+
+</details>
 
 ## 功能
 
@@ -121,7 +138,7 @@ flowchart LR
 python scripts/api_search.py "get_price(security, start_date" --context 0 -n 1
 python scripts/strategy_scaffold.py --list
 python scripts/strategy_scaffold.py --type basic --security 000001.XSHE
-python scripts/strategy_scaffold.py --type multi-factor --universe 000906.XSHG --hold-num 10
+python scripts/strategy_scaffold.py --type rotation --etf-pool 510300.XSHG,510500.XSHG,159915.XSHE --hold-num 2 -o .tmp/three.py
 python scripts/strategy_lint.py examples/case-etf-rotation/strategy.py --json
 ```
 
@@ -192,21 +209,36 @@ python -m pytest -q tests/test_mcp_server.py::test_stdio_tool_contract tests/tes
 
 上面第一项测试需安装 MCP SDK。它通过真实 stdio 会话调用 7 个工具，并比对 CLI、MCP 和案例源码。其他可选数据源见[安装指南](INSTALL_CN.md)。
 
+## 常见问题
+
+**怎样确认助手查到的是聚宽的真实接口？**
+
+要求返回原文行号和参数限制。例如 `python scripts/api_search.py "get_call_auction(security" -C 4 -n 1` 可定位到[签名和说明](api文档/api.txt#L1564-L1570)。两个日期参数在签名中默认为 `None`，实际调用都必须填写。09:25 的集合竞价快照当日最晚 09:28 返回。仓内保存的是文档快照，更新以[聚宽官方 API](https://www.joinquant.com/help/api/help?name=api)为准。
+
+**为什么本地检查通过，平台成交仍与预期不同？**
+
+`PASSED` 只说明未命中错误规则。先确认使用[完整回测](https://www.joinquant.com/faq)，再按[对账流程](WORKFLOW.md)核对首期名单、拒单、可卖数量与交易成本。
+
+**命令行、Skill 和 MCP 怎么选？**
+
+命令行适合固定参数复现。Skill 让编程助手按需求调用脚本，MCP 提供结构化工具。后两者使用同一套底层脚本，按客户端支持情况选用即可。
+
 ## 已知边界
 
 - **静态检查**只覆盖可识别的写法。跨函数过滤、动态日期、变量别名和实际成交需要人工核对。负向 `shift` 也可能用于构造研究标签，需检查该列是否进入交易信号。
 - **回测时间**以策略时钟为准。指数成分股的默认日期在研究和回测环境中不同。`use_real_price` 控制动态复权，仍需核对财报披露时间、行情截止日和 `avoid_future_data` 设置。
 - **研报转换**默认拒绝未实现的因子。`--allow-placeholders` 只生成含 `NaN/TODO` 的骨架。无法识别的股票池会回退到中证 800，季度调仓会生成月度调度，次要因子、风险约束和成本参数需逐项复核。
-- **证据范围**　首页数字只覆盖六只 ETF 轮动与中证 800 周动量的指定参数。其他模板、因子 ID、研报转换结果需要分别验证。仓库工具不登录聚宽，不向券商提交订单。
+- **证据范围**　首页数字只覆盖六只 ETF 轮动、中证 800 周动量和月度多因子的指定参数。三个案例均在聚宽运行时计算排名。其他模板、因子 ID、研报转换结果需要分别验证。仓库工具不登录聚宽，不向券商提交订单。
 
-<details>
-<summary>Star History</summary>
+## 参与项目
+
+如果它帮你写出了可运行的策略，欢迎在[仓库首页](https://github.com/gaaiyun/joinquant-skill)点 Star。遇到 API 变化或回测差异，可[提交 Issue](https://github.com/gaaiyun/joinquant-skill/issues)，附上脱敏后的最小代码、运行参数和报错。也欢迎通过 [Pull Request](https://github.com/gaaiyun/joinquant-skill/pulls) 补充可复现案例。
+
+### Star History
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/star-history-dark.svg">
   <img alt="gaaiyun/joinquant-skill GitHub Star History" src="assets/star-history-light.svg">
 </picture>
-
-</details>
 
 [版本说明](CHANGELOG.md) · [MIT License](LICENSE)

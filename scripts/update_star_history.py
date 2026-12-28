@@ -147,15 +147,15 @@ def render_svg(repository: str, series: list[tuple[date, int]], *, theme: str) -
 
     colors = THEMES[theme]
     width, height = 800, 360
-    left, right, top, bottom = 72, 24, 64, 58
+    left, right, top, bottom = 60, 36, 64, 58
     plot_width = width - left - right
     plot_height = height - top - bottom
     first_day, last_day = series[0][0], series[-1][0]
-    day_span = max((last_day - first_day).days, 1)
+    day_span = (last_day - first_day).days
     y_max = _nice_ceiling(max(count for _, count in series))
 
     def x_position(day: date) -> float:
-        return left + ((day - first_day).days / day_span) * plot_width
+        return left + ((day - first_day).days / max(day_span, 1)) * plot_width
 
     def y_position(count: int) -> float:
         return top + plot_height - (count / y_max) * plot_height
@@ -195,9 +195,10 @@ def render_svg(repository: str, series: list[tuple[date, int]], *, theme: str) -
     x_labels = []
     for day in x_tick_days:
         x = x_position(day)
+        anchor = "start" if day == first_day else "end" if day == last_day else "middle"
         x_labels.append(
-            f'<text x="{x:.2f}" y="{height - 24}" text-anchor="middle" '
-            f'fill="{colors["muted"]}" font-size="12">{day.isoformat()}</text>'
+            f'<text x="{x:.2f}" y="{height - 24}" text-anchor="{anchor}" '
+            f'fill="{colors["muted"]}" font-size="14">{day.isoformat()}</text>'
         )
 
     return "\n".join(
@@ -217,6 +218,7 @@ def render_svg(repository: str, series: list[tuple[date, int]], *, theme: str) -
             f'<path d="{area_path}" fill="{colors["fill"]}" />',
             f'<path d="{line_path}" fill="none" stroke="{colors["line"]}" '
             'stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />',
+            f'<circle cx="{points[-1][0]:.2f}" cy="{points[-1][1]:.2f}" r="4" fill="{colors["line"]}" />',
             *x_labels,
             "</g>",
             "</svg>",

@@ -209,9 +209,11 @@ print(con['000001.XSHE']['jq_concept'])
 
 资金流向（主力净额、超大单、大单等），仅股票，2010 年至今日频。
 
-### `get_call_auction(security, start_date, end_date, fields)`
+### `get_call_auction(security, start_date=None, end_date=None, fields=None)`
 
-集合竞价 09:25 的 tick 数据（含五档买卖盘）。
+返回交易日 09:25 的集合竞价快照。当日数据最晚在 09:28 返回，不能假定在 09:25 已可见。若以此生成信号，可在 09:30 之后读取并确认当日记录存在。
+
+签名中日期默认为 `None`，实际调用必须同时给出 `start_date` 和 `end_date`。`fields=None` 返回全部字段，单次最多 5,000 行。开启 `avoid_future_data` 时，未来记录会被过滤。见[接口与示例](../api文档/api.txt#L1564-L1573)和[未来数据说明](../api文档/api.txt#L881)。
 
 ### `get_all_trade_days()` / `get_trade_days(start_date, end_date)`
 

@@ -4,7 +4,7 @@
 
 ## 作为项目技能安装
 
-从准备写策略的项目根目录执行，按客户端任选一条。Git 会创建所需的子目录。若已安装，请先核对现有版本，避免重复安装同名技能。
+从准备写策略的项目根目录执行，按客户端任选一条。Git 会创建所需的子目录。也可以从 [GitHub Releases](https://github.com/gaaiyun/joinquant-skill/releases) 下载 `joinquant-skill-2.4.0.zip`，将解压出的整个 `joinquant-skill` 文件夹放入下方对应的 `skills` 目录。若已安装，请先核对现有版本，避免重复安装同名技能。
 
 **Codex**
 
@@ -24,7 +24,13 @@ git clone https://github.com/gaaiyun/joinquant-skill.git .claude/skills/joinquan
 git clone https://github.com/gaaiyun/joinquant-skill.git .cursor/skills/joinquant-skill
 ```
 
-保留整个仓库，确保 `SKILL.md`、`templates/`、`references/` 和 `scripts/` 位于同一层。在该项目中新开会话，选择 `joinquant-skill`，发送以下需求。
+确保 `SKILL.md`、`templates/`、`references/` 和 `scripts/` 位于同一层。例如 Codex 项目中应能直接找到 `.agents/skills/joinquant-skill/SKILL.md`。在客户端打开项目根目录，新建会话。Codex 可输入 `$joinquant-skill` 选择项目技能，Claude Code 可用 `/joinquant-skill`。
+
+先用一次只读查询确认加载成功。
+
+> 用 joinquant-skill 检索 get_call_auction 的原始签名、日期参数限制、数据对应时刻和当日最晚返回时刻。给出原文行号。
+
+应定位到[第 1564–1570 行](api文档/api.txt#L1564-L1570)。09:25 是集合竞价快照时刻，当日最晚 09:28 返回。两个日期参数实际都要传。接下来可发送策略需求。
 
 > 用 joinquant-skill 生成六 ETF 周轮动，按 20 日动量选前两只，每周首个交易日 09:31 调仓。给出单文件代码并执行严格检查。
 
