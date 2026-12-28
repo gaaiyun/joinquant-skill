@@ -1,3 +1,5 @@
+extend = "../ruff.toml"
+
 # 聚宽回测引擎提供的全局对象，仅对策略代码生效。
 builtins = [
     "g", "log", "set_benchmark", "set_option", "OrderCost", "set_order_cost",

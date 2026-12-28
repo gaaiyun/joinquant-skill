@@ -11,6 +11,7 @@ api_search.py — 在 api.txt 里搜索 API 函数 / 关键词
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -67,4 +68,6 @@ def main() -> int:
 
 
 if __name__ == '__main__':
+    if sys.platform == 'win32' and not sys.stdout.isatty() and not os.getenv('PYTHONIOENCODING'):
+        sys.stdout.reconfigure(encoding='utf-8')
     sys.exit(main())

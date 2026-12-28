@@ -23,13 +23,11 @@
   <a href="#常见问题">常见问题</a>
 </p>
 
-[![三个公开模板的聚宽费后回测结果，区间和基准分别列示](assets/backtests.svg)](#聚宽在线回测)
-
-三份策略都在聚宽运行时计算排名。ETF 案例覆盖八年，两个股票案例只覆盖 2025 年，当年均落后中证 800。区间不同，累计收益不宜直接比较。历史回测不代表未来表现。
+编程助手写出的函数在聚宽找不到，或把尚未发布的财报用于选股？先查[接口原文](api文档/api.txt)，再用[策略检查器](scripts/strategy_lint.py)定位可疑调用。想直接试跑，可复制[六只 ETF 完整策略](examples/case-etf-rotation/strategy.py)。
 
 ## 3 分钟快速上手
 
-**1. 选择入口**　用 Codex、Claude Code 或 Cursor 时，按[安装指南](INSTALL_CN.md)把整个技能目录放入项目。只想在聚宽试跑，可直接打开[六只 ETF 策略源码](examples/case-etf-rotation/strategy.py)，跳到第 3 步。
+**1. 选择入口**　用 Codex、Claude Code 或 Cursor 时，按[安装指南](INSTALL_CN.md)把整个技能目录放入项目。已复制示例源码可直接跳到第 3 步。
 
 **2. 生成并检查**　在编程助手中选择 `joinquant-skill`，发送以下需求。
 
@@ -44,9 +42,13 @@ python scripts/strategy_scaffold.py --type rotation --lookback 20 --hold-num 2 -
 python scripts/strategy_lint.py .tmp/rotation.py --strict
 ```
 
-**3. 运行回测**　确认检查输出包含 `PASSED`。在[聚宽我的策略](https://www.joinquant.com/algorithm/index/list)选择「新建策略 → 空白模版」，粘贴 `.tmp/rotation.py` 全部代码。选择 **Python 3、每天、100,000 元、2018-01-01 至 2025-12-31**，点击「运行回测」。聚宽需要登录，完整回测耗时另计。
+**3. 运行回测**　自行生成时，先确认检查输出包含 `PASSED`。在[聚宽我的策略](https://www.joinquant.com/algorithm/index/list)选择「新建策略 → 空白模版」，粘贴示例或 `.tmp/rotation.py` 的全部代码。选择 **Python 3、每天、100,000 元、2018-01-01 至 2025-12-31**，点击「运行回测」。聚宽需要登录，完整回测耗时另计。
 
 ## 聚宽在线回测
+
+[![三个公开模板的聚宽费后回测结果，区间和基准分别列示](assets/backtests.svg)](#聚宽在线回测)
+
+三份策略都在聚宽运行时计算排名。ETF 案例覆盖八年，两个股票案例只覆盖 2025 年，当年均落后中证 800。区间不同，累计收益不宜直接比较。历史回测不代表未来表现。
 
 ### 六只 ETF 周轮动
 

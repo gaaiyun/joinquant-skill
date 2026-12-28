@@ -1,0 +1,5 @@
+target-version = "py310"
+
+[lint]
+# 保留原有的 Pyflakes 与语法、导入检查，不随 Ruff 的默认规则集变化。
+select = ["E4", "E7", "E9", "F"]

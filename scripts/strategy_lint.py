@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import os
 import re
 import sys
 from dataclasses import dataclass, field
@@ -643,4 +644,6 @@ def main() -> int:
 
 
 if __name__ == '__main__':
+    if sys.platform == 'win32' and not sys.stdout.isatty() and not os.getenv('PYTHONIOENCODING'):
+        sys.stdout.reconfigure(encoding='utf-8')
     sys.exit(main())
