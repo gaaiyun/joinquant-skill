@@ -1,215 +1,99 @@
-# 中文安装与使用指南
+# 安装与验证
 
-> Windows + PowerShell 用户。macOS / Linux 用户把 PowerShell 命令换成 bash 即可。
+选择一个入口。使用命令行或 Agent Skill 生成策略只需 Git 和 Python 3.10+。MCP 另外安装 Python SDK。完整回测在[聚宽策略编辑器](https://www.joinquant.com/algorithm/index/list)运行，需要已登录的聚宽账户。
 
-## 1. 项目位置
+## 作为项目技能安装
 
-在希望保存项目的目录中运行下列命令。
+从准备写策略的项目根目录执行，按客户端任选一条。Git 会创建所需的子目录。若已安装，请先核对现有版本，避免重复安装同名技能。
+
+**Codex**
+
+```shell
+git clone https://github.com/gaaiyun/joinquant-skill.git .agents/skills/joinquant-skill
+```
+
+**Claude Code**
+
+```shell
+git clone https://github.com/gaaiyun/joinquant-skill.git .claude/skills/joinquant-skill
+```
+
+**Cursor**　使用支持项目技能的版本，目标目录为 `.cursor/skills/joinquant-skill`。
+
+```shell
+git clone https://github.com/gaaiyun/joinquant-skill.git .cursor/skills/joinquant-skill
+```
+
+保留整个仓库，确保 `SKILL.md`、`templates/`、`references/` 和 `scripts/` 位于同一层。在该项目中新开会话，选择 `joinquant-skill`，发送以下需求。
+
+> 用 joinquant-skill 生成六 ETF 周轮动，按 20 日动量选前两只，每周首个交易日 09:31 调仓。给出单文件代码并执行严格检查。
+
+预期看到 `TOP_K = 2`、`LOOKBACK = 20` 和实际检查结果。对照[完整案例](examples/case-etf-rotation/README.md)核对。技能未出现时，检查当前打开的项目根目录与 [Codex](https://developers.openai.com/codex/skills)、[Claude Code](https://code.claude.com/docs/en/skills) 或 [Cursor](https://cursor.com/docs/context/skills) 的发现规则。
+
+<details>
+<summary>Windows 已有独立克隆时，可链接到个人技能目录</summary>
+
+在已有仓库根目录运行，按需修改技能目录。只创建选定的链接。目标已存在时先查看其内容。
 
 ```powershell
+$repo = (Get-Location).Path
+$skills = Join-Path $HOME '.agents/skills'
+New-Item -ItemType Directory -Force -Path $skills | Out-Null
+New-Item -ItemType Junction -Path (Join-Path $skills 'joinquant-skill') -Target $repo
+```
+
+这是当前用户的 Codex 技能目录。可用 `Get-Item` 检查 `LinkType` 和 `Target`。链接与原仓库共享文件。
+
+</details>
+
+## 命令行
+
+下列命令在单独克隆后执行。已作为技能安装时，直接进入上面对应的 `joinquant-skill` 目录。
+
+```shell
 git clone https://github.com/gaaiyun/joinquant-skill.git
-Set-Location joinquant-skill
-$PROJECT_DIR = (Get-Location).Path
+cd joinquant-skill
+python scripts/strategy_scaffold.py --list
+python scripts/api_search.py "get_price(security, start_date" --context 0 -n 1
+python scripts/strategy_scaffold.py --type rotation --lookback 20 --hold-num 2 -o .tmp/rotation.py
+python scripts/strategy_lint.py .tmp/rotation.py --strict
 ```
 
-## 2. Python 环境
+应列出五个模板，在快照第 903 行找到 `get_price` 的签名，并看到 `PASSED`。Windows 用户可在 PowerShell 中运行 `Get-Content .tmp/rotation.py -Raw -Encoding utf8 | Set-Clipboard`，然后将源码粘贴到聚宽新建的空白策略。
 
-需要 Python 3.10+（lint 工具用 AST，依赖较新版本）。
+## MCP
 
-```powershell
-python --version  # 应该 >= 3.10
+在仓库根目录，用运行服务的 Python 安装 SDK。建议使用单独的虚拟环境。
+
+```shell
+python -m pip install "mcp>=1.12,<2"
+python -m jqskill_mcp.server --config
 ```
 
-策略检查、模板生成与 API 搜索只依赖 Python 标准库。
+第二条命令仅打印 JSON。将其中 `mcpServers` 下的 `joinquant-skill` 合并到支持该格式的客户端配置。保留已有服务。对于分字段配置的客户端，选择 stdio，把 `command` 和 `args` 分别填入对应字段。生成配置使用绝对路径，移动仓库或更换解释器后需重新生成。配置文件含本地路径，请勿公开。
 
-测试和因子研究需安装开发依赖。
-```powershell
+用 `python -m jqskill_mcp.server` 手动启动时，进程会等待标准输入。正常接入时由客户端启动，无需预先运行。
+
+| 验证步骤 | 工具与请求体 | 预期 |
+|---|---|---|
+| 查看可用工具 | 客户端刷新工具列表 | 7 个 `jq_` 工具 |
+| 查询文档 | `jq_search_api` · `{"params":{"query":"get_price(security, start_date","context":0,"limit":1}}` | `hits[0].line_number` 为 903 |
+| 生成策略 | `jq_scaffold_strategy` · `{"params":{"type":"rotation","lookback":20,"hold_num":2}}` | `returncode` 为 0，`code` 是 Python 源码 |
+| 审查源码 | `jq_lint_strategy` · 把返回的源码作为 `params.code`，`params.strict` 设为 `true` | `passed` 为真，`issues` 为空 |
+
+其余工具是 `jq_list_factors`、`jq_get_factor`、`jq_resolve_factor_id`、`jq_build_research_extract_prompt`。服务读取本地资料，不需要聚宽账号。
+
+## 可选研究和测试
+
+```shell
 python -m pip install -r requirements-dev.txt
+python -m ruff check .
+python -m pytest -q -rs tests/test_mcp_server.py::test_stdio_tool_contract
 ```
 
-## 3. 注册到 Cursor / Claude Code
+运行这项测试前需要安装 MCP SDK。完整套件命令为 `python -m pytest tests -q -rs`，其中包含历史构造样本测试。以下数据源均可选。
 
-### 方式 1：junction 链接（推荐）
+- **本地日线**　安装 `pyarrow`，将 `JQSKILL_DAILY_PARQUET` 设为有权使用的日线文件路径。参见[读取条件](tests/test_factor_lab.py)，列为 `trade_date`（日期）、`code`、`volume`、`close`、`paused`，覆盖 2024-01-02 至 2024-01-16。运行 `python -m pytest tests/test_factor_lab.py -k test_daily_ -q -rs`。需要包含足够多的连续交易标的及自然持平截面。缺少路径会跳过对应测试。
+- **外部数据接口**　安装对应依赖，分别设置 `JQSKILL_ENABLE_AKSHARE_LIVE=1` 或 `JQSKILL_ENABLE_JQDATA_LIVE=1` 后运行 `python -m pytest tests/test_optional_live_integrations.py -q -rs`。JQData 需已有授权。接口测试与聚宽网站完整回测分开进行。
 
-在第 1 步的 PowerShell 会话中，按需选取客户端目录。
-
-```powershell
-foreach ($client in '.cursor', '.claude') {
-    $skills = Join-Path $env:USERPROFILE "$client\skills"
-    New-Item -ItemType Directory -Force -Path $skills | Out-Null
-    New-Item -ItemType Junction -Path (Join-Path $skills 'joinquant-skill') -Target $PROJECT_DIR
-}
-```
-
-junction 不占空间，编辑主目录两边自动同步。
-
-### 方式 2：git clone 到 IDE skills 目录
-
-```powershell
-Set-Location "$env:USERPROFILE\.claude\skills"
-git clone https://github.com/gaaiyun/joinquant-skill.git
-```
-
-## 4. 在 Cursor / Claude Code 里使用
-
-直接在对话里说：
-
-```
-用 joinquant-skill 写一个 ETF 轮动策略，标的池 5 个主流宽基指数 ETF，月度调仓
-```
-
-```
-用 joinquant-skill 帮我审一下我下面这段聚宽代码，找问题
-[paste code]
-```
-
-```
-聚宽里 get_call_auction 怎么用
-```
-
-Cursor / Claude Code 会自动读 SKILL.md 路由到对应的 references 和模板。
-
-## 5. 命令行直接用
-
-### 列出可用模板
-
-```powershell
-Set-Location -LiteralPath $PROJECT_DIR
-python scripts\strategy_scaffold.py --list
-```
-
-### 生成一个策略
-
-```powershell
-# 默认参数
-python scripts\strategy_scaffold.py --type basic --output my_strategy.py
-
-# 自定义参数
-python scripts\strategy_scaffold.py --type rotation --hold-num 5 --output etf_strategy.py
-
-# 直接打印不写文件
-python scripts\strategy_scaffold.py --type momentum
-```
-
-### 检查现有策略代码
-
-```powershell
-python scripts\strategy_lint.py my_strategy.py
-
-# JSON 输出（机器可读）
-python scripts\strategy_lint.py my_strategy.py --json
-```
-
-会输出：
-- ❌ Errors：调用了不存在的 API、在禁止时段下单等
-- ⚠️ Warnings：缺关键设置、用了已废弃 API
-- 检测到的所有 API 调用列表
-
-### 在 API 文档里搜函数
-
-```powershell
-python scripts\api_search.py get_price          # 搜函数名
-python scripts\api_search.py 复权           # 搜中文
-python scripts\api_search.py --regex "set_\w+"  # 正则
-python scripts\api_search.py --context 10 fq    # 更多上下文
-```
-
-## 6. 跑测试
-
-```powershell
-python -m pip install -r requirements-dev.txt
-python -m pytest tests -v
-```
-
-未安装 MCP SDK 时将跳过服务注册和 stdio 测试。如需运行这两项，先执行 `python -m pip install "mcp>=1.12,<2"`。
-
-默认测试不访问外网，也不要求聚宽账号。需要额外跑真实外部接口时，先确认可选依赖和账号状态，再显式开启：
-
-```powershell
-$env:JQSKILL_ENABLE_AKSHARE_LIVE = "1"
-python -m pytest tests\test_optional_live_integrations.py -q
-
-# 已安装 jqdatasdk 且完成 auth 后再开启
-$env:JQSKILL_ENABLE_JQDATA_LIVE = "1"
-python -m pytest tests\test_optional_live_integrations.py -q
-```
-
-## 7. 完整流程示例：从模板到平台回测
-
-```powershell
-# 步骤 1：根据想法生成骨架
-python scripts\strategy_scaffold.py --type rotation `
-  --hold-num 3 `
-  --output my_etf_strategy.py
-
-# 步骤 2：编辑参数（标的池、调仓频率等）
-notepad my_etf_strategy.py
-
-# 步骤 3：lint 检查
-python scripts\strategy_lint.py my_etf_strategy.py
-
-# 步骤 4：lint 通过后，复制全部代码
-Get-Content my_etf_strategy.py | Set-Clipboard
-
-# 步骤 5：粘贴到聚宽在线编辑器（https://www.joinquant.com）
-# - 点「策略」→「新建策略」
-# - 把代码粘进去
-# - 设置回测时间 + 初始资金
-# - 点「编译运行」
-
-# 步骤 6：根据回测结果调整参数，重复 2-5
-```
-
-## 8. 故障排查
-
-### `python scripts\strategy_lint.py` 报错 `SyntaxError`
-
-是你的策略代码本身有语法错误。lint 会标出 JQ000，按提示修。
-
-### `OSError: [WinError 1314]` 创建 junction 失败
-
-需要管理员权限或开发者模式。两种解决：
-
-```powershell
-# 方案 1：以管理员身份打开 PowerShell 重试
-
-# 方案 2：开启 Windows 开发者模式（不需要管理员）
-# 设置 → 隐私和安全性 → 开发者选项 → 开启
-```
-
-### Cursor 看不到 skill
-
-确认 junction 已建：
-```powershell
-Get-ChildItem -LiteralPath "$env:USERPROFILE\.cursor\skills\joinquant-skill"
-```
-
-应该列出主项目内容。如果是空，重做 junction。
-
-### 生成的代码粘到聚宽报错
-
-- 检查 lint 输出，先解决所有 errors
-- 检查回测开始时间是否合理（太早可能数据不全）
-- 检查初始资金是否够买你的标的（A 股一手 100 股，10 元股票一手 1000 元）
-
-### 核对目录链接
-
-移除链接前先确认 LinkType 为 Junction，Target 指向预期仓库。不要删除目标仓库。
-
-```powershell
-Get-Item -LiteralPath "$env:USERPROFILE\.cursor\skills\joinquant-skill" | Select-Object LinkType, Target
-```
-
-## 9. 进一步学习
-
-- [`SKILL.md`](./SKILL.md) — Cursor / Claude Code skill 完整说明
-- [`README.md`](./README.md) — 功能、架构、示例与使用边界
-- [`references/`](./references/) — 14 个 API 类别详解（progressive disclosure）
-- [`templates/`](./templates/) — 5 个策略模板
-- [`api文档/api.txt`](./api文档/api.txt) — 聚宽 API 文档快照
-
-外部资源：
-- [聚宽官网](https://www.joinquant.com)
-- [聚宽 API 文档](https://www.joinquant.com/help/api/help)
-- [聚宽社区](https://www.joinquant.com/community/list)
-- [`JoinQuant/jqdatasdk`](https://github.com/joinquant/jqdatasdk) — 本地拉数据 SDK
+[返回首页](README.md) · [策略工作流](WORKFLOW.md) · [API 专题](references/) · [聚宽 API](https://www.joinquant.com/help/api/help?name=api)

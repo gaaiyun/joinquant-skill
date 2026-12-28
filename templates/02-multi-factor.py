@@ -9,7 +9,7 @@ from jqdata import *
 from jqfactor import get_factor_values
 
 
-INDEX = '000300.XSHG'   # ← 股票池来源（沪深300）
+INDEX = '000300.XSHG'   # 股票池与基准指数
 HOLD_NUM = 10            # ← 持仓股票数量
 
 

@@ -70,7 +70,7 @@ set_option('avoid_future_data', True)     # 显式启用平台的未来数据检
 ```python
 set_order_cost(OrderCost(
     open_tax=0,                # 买入印花税（A股为 0）
-    close_tax=0.001,           # 卖出印花税 0.1%
+    close_tax=0.001,           # 示例历史税率，按标的和回测区间调整
     open_commission=0.0003,    # 买入手续费万 3
     close_commission=0.0003,   # 卖出手续费万 3
     close_today_commission=0,  # 平今手续费（股票为 0，期货才有）
@@ -86,7 +86,7 @@ set_order_cost(OrderCost(
 # 固定滑点（绝对值）
 set_slippage(FixedSlippage(0.02))
 
-# 价格相关滑点（百分比）
+# 价格相关滑点，买卖各取半幅
 set_slippage(PriceRelatedSlippage(0.00246))
 ```
 
@@ -110,8 +110,10 @@ run_daily(custom, time='14:30')             # 自定义时间
 ### `run_weekly(func, weekday, time)`
 
 ```python
-run_weekly(rebalance, weekday=1, time='09:31')  # 每周一 09:31
+run_weekly(rebalance, weekday=1, time='09:31')  # 每周首个交易日 09:31
 ```
+
+节假日可能使首个交易日落在周二或之后。回测首周从起始日开始计数。只允许周一执行时，在回调内另查 `context.current_dt.isoweekday() == 1`。见[聚宽常见问题](https://www.joinquant.com/faq)。
 
 ### `run_monthly(func, monthday, time)`
 
@@ -144,14 +146,14 @@ set_subportfolios([
 
 ---
 
-## 检查清单（lint 工具会查）
+## 回测设置核对
 
-| 项 | 必填 | 不设的后果 |
+| 项 | 静态检查 | 复核内容 |
 |---|---|---|
-| `set_benchmark` | ✅ | 无法计算 alpha / beta / 信息比率 |
-| `set_option('use_real_price', True)` | ✅ | 复权口径可能与预期不符 |
-| `set_order_cost(...)` | ✅ | 用聚宽默认费率，与你实际券商可能差很远 |
-| `set_slippage(...)` | ✅ | 回测无滑点，过于乐观 |
+| `set_benchmark` | 人工核对 | 基准和收益起算时点 |
+| `set_option('use_real_price', True)` | JQ010 | 动态复权与信号时点 |
+| `set_order_cost(...)` | JQ011 | 标的类型、税率与最低佣金 |
+| `set_slippage(...)` | JQ012 | 滑点模型及参数 |
 
 下单类函数禁止出现在：
 - `before_trading_start`

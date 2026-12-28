@@ -61,7 +61,8 @@ def list_templates() -> None:
 
 
 def render_strategy(kind: str, security: str | None = None, universe: str | None = None,
-                    hold_num: int | None = None) -> str:
+                    hold_num: int | None = None, *, etf_pool: list[str] | None = None,
+                    lookback: int | None = None) -> str:
     """CLI 与 MCP 共用模板渲染，仅读取仓库内的模板。"""
     if kind not in TEMPLATE_MAP:
         raise ValueError(f'Unknown type: {kind}')
@@ -70,12 +71,22 @@ def render_strategy(kind: str, security: str | None = None, universe: str | None
         raise ValueError('--hold-num must be positive')
     if kind == 'basic' and hold_num == 1:
         hold_num = None  # 单标的模板固定持有至多一只
+    if lookback is not None and lookback < 1:
+        raise ValueError('--lookback must be positive')
+    if etf_pool is not None:
+        pool = tuple(dict.fromkeys(s.strip().upper() for s in etf_pool if s.strip()))
+        if not pool:
+            raise ValueError('--etf-pool requires at least one ETF code')
+    else:
+        pool = None
 
     # 只替换模板赋值，保留行尾注释。参数不适用时不能静默生成默认策略。
     for flag, value, pattern in (
         ('--security', security, r"^([ \t]*g\.security = )'[^']+'"),
         ('--universe', universe, r"^((?:INDEX|UNIVERSE) = )'[^']+'"),
         ('--hold-num', hold_num, r"^((?:HOLD_NUM|TOP_K) = )\d+"),
+        ('--lookback', lookback, r"^(LOOKBACK = )\d+"),
+        ('--etf-pool', pool, r"^(ETF_POOL = )\([^)]*\)"),
     ):
         if value is None:
             continue
@@ -97,6 +108,8 @@ def main() -> int:
     parser.add_argument('--security', help='Override security (basic)')
     parser.add_argument('--universe', help='Override universe index (multi-factor / momentum)')
     parser.add_argument('--hold-num', type=int, help='Override hold count (multi-factor / momentum / rotation)')
+    parser.add_argument('--etf-pool', help='Comma-separated JoinQuant ETF codes (rotation)')
+    parser.add_argument('--lookback', type=int, help='Momentum window in trading days (rotation / momentum)')
     parser.add_argument('--list', action='store_true', help='List available templates')
 
     args = parser.parse_args()
@@ -110,7 +123,9 @@ def main() -> int:
         return 2
 
     try:
-        content = render_strategy(args.type, args.security, args.universe, args.hold_num)
+        pool = re.split(r'[,，\s]+', args.etf_pool) if args.etf_pool is not None else None
+        content = render_strategy(args.type, args.security, args.universe, args.hold_num,
+                                  etf_pool=pool, lookback=args.lookback)
     except ValueError as exc:
         parser.error(str(exc))
     except OSError as exc:
@@ -125,8 +140,8 @@ def main() -> int:
         print()
         print('Next steps:')
         print(f'  1. Edit {out.name} to customize parameters')
-        print(f'  2. Run lint: python scripts/strategy_lint.py {out}')
-        print('  3. Copy-paste to JoinQuant online editor')
+        print(f'  2. Run lint: python scripts/strategy_lint.py "{out}" --strict')
+        print('  3. Paste into the JoinQuant Python 3 editor and run a full backtest')
     else:
         sys.stdout.write(content)
 

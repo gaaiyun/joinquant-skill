@@ -42,6 +42,5 @@ pydantic>=2.0,<3.0
 # pdfplumber>=0.10   # 适合带表格的研报
 # PyPDF2>=3.0        # 老牌兜底
 
-# ── 可选：MCP server CLI（实际启动需要）──────────
-# pip install "mcp[cli]"
-# mcp>=1.0,<2.0
+# ── 可选：运行 MCP 服务和 stdio 集成测试 ──────────
+# python -m pip install "mcp>=1.12,<2"

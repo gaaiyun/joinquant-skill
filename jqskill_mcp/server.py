@@ -24,7 +24,8 @@ Cursor、自家 chatbot 等任意 MCP 客户端通过 stdio 协议调用：
 ========
 .. code-block:: bash
 
-    pip install "mcp[cli]"
+    python -m pip install "mcp>=1.12,<2"
+    python -m jqskill_mcp.server --config
     python -m jqskill_mcp.server
 
 Claude Desktop ``claude_desktop_config.json`` 配置示例：
@@ -34,9 +35,8 @@ Claude Desktop ``claude_desktop_config.json`` 配置示例：
     {
       "mcpServers": {
         "joinquant-skill": {
-          "command": "python",
-          "args": ["-m", "jqskill_mcp.server"],
-          "cwd": "<你 clone 的 joinquant-skill 路径>"
+          "command": "<Python 解释器绝对路径>",
+          "args": ["-X", "utf8", "<仓库绝对路径>/jqskill_mcp/server.py"]
         }
       }
     }
@@ -364,8 +364,19 @@ class ScaffoldStrategyInput(BaseModel):
     security: Optional[str] = Field(
         default=None,
         description="单标的代码（如 000001.XSHE），仅适用于 basic。",
-        examples=["000300.XSHG", "510500.XSHG"],
+        examples=["000001.XSHE"],
         max_length=20,
+    )
+    universe: Optional[str] = Field(
+        default=None, description="成分股指数代码，适用于 multi-factor 和 momentum。",
+        examples=["000906.XSHG"],
+    )
+    etf_pool: Optional[list[str]] = Field(
+        default=None, description="rotation 的 ETF 代码列表，省略时用模板中的六只。",
+        examples=[["510300.XSHG", "510500.XSHG", "159915.XSHE"]],
+    )
+    lookback: Optional[int] = Field(
+        default=None, ge=1, description="rotation 或 momentum 的动量回看交易日数。",
     )
     hold_num: Optional[int] = Field(
         default=None,
@@ -379,12 +390,17 @@ def scaffold_strategy_impl(
     type: str,
     security: Optional[str] = None,
     hold_num: Optional[int] = None,
+    *,
+    universe: Optional[str] = None,
+    etf_pool: Optional[list[str]] = None,
+    lookback: Optional[int] = None,
 ) -> dict:
     """复用 CLI 渲染逻辑，保留客户端已有的返回字段。"""
     from scripts.strategy_scaffold import render_strategy
 
     try:
-        code = render_strategy(type, security=security, hold_num=hold_num)
+        code = render_strategy(type, security=security, universe=universe, hold_num=hold_num,
+                               etf_pool=etf_pool, lookback=lookback)
     except (OSError, ValueError) as exc:
         return {"code": "", "stderr": str(exc), "returncode": 1}
     return {"code": code, "stderr": "", "returncode": 0}
@@ -513,7 +529,7 @@ def build_server():
     if not _mcp_available():
         raise ImportError(
             "未安装 mcp 包，无法启动 server。\n"
-            "Suggested fix: pip install \"mcp[cli]\""
+            '请运行 python -m pip install "mcp>=1.12,<2"'
         )
 
     from mcp.server.fastmcp import FastMCP
@@ -667,7 +683,7 @@ def build_server():
         """按 templates/01-05 的模板生成一份聚宽策略骨架。
 
         Args:
-            params (ScaffoldStrategyInput): 含 type / security / hold_num。
+            params (ScaffoldStrategyInput): 按策略选择 security、universe、etf_pool、lookback、hold_num。
 
         Returns:
             str: JSON 字符串，含 code（生成的源代码字符串）、stderr、returncode。
@@ -675,11 +691,7 @@ def build_server():
         """
         try:
             return json.dumps(
-                scaffold_strategy_impl(
-                    type=params.type.value,
-                    security=params.security,
-                    hold_num=params.hold_num,
-                ),
+                scaffold_strategy_impl(**params.model_dump(mode="json")),
                 ensure_ascii=False,
                 indent=2,
             )
@@ -762,10 +774,14 @@ def build_server():
 
 def main() -> int:
     """命令行入口：``python -m jqskill_mcp.server``。"""
+    if sys.argv[1:] == ["--config"]:
+        server = {"command": sys.executable, "args": ["-X", "utf8", str(Path(__file__).resolve())]}
+        print(json.dumps({"mcpServers": {"joinquant-skill": server}}, indent=2))
+        return 0
     if not _mcp_available():
         sys.stderr.write(
             "joinquant-skill MCP server 需要 mcp 包。\n"
-            'Suggested fix: pip install "mcp[cli]"\n'
+            '请运行 python -m pip install "mcp>=1.12,<2"\n'
         )
         return 1
 

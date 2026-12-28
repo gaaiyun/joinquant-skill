@@ -145,9 +145,9 @@ for order_id, order in open_orders.items():
 
 ## OrderStyle（订单类型）
 
-### `MarketOrderStyle(price=None)`
+### `MarketOrderStyle(limit_price=None)`
 
-市价单（默认）。
+默认使用市价单。科创板市价单需要指定保护价，买入时限制最高成交价，卖出时限制最低成交价。聚宽要求保护价大于 0 且小于 10,000 元。详见[接口原文](../api文档/api.txt#L2292-L2306)和[股票动量模板](../templates/04-momentum-stock.py)。
 
 ### `LimitOrderStyle(limit_price)`
 

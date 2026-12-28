@@ -1,100 +1,43 @@
-# JoinQuant Skill — 端到端工作流
+# 从策略需求到回测对账
 
-## 快速开始（3 分钟上手）
+## 确认交易规则
 
+描述想法时写清标的池、信号日期、持仓数量、调仓频率和风险约束。以下例子可直接使用。
+
+> 在六只 ETF 中按 20 日动量取前两只，每周首个交易日 09:31 等权调仓。停牌时跳过，遵守整手与价格限制。
+
+如果指定每周一才交易，需要额外判断自然星期。`run_weekly(..., weekday=1)` 使用周内交易日序号。已给出的参数直接采用，其余说明默认值和影响。
+
+## 生成并检查
+
+```shell
+python scripts/strategy_scaffold.py --type rotation --lookback 20 --hold-num 2 -o .tmp/rotation.py
+python scripts/strategy_lint.py .tmp/rotation.py --strict
 ```
-用户：帮我写一个沪深300成分股的多因子月度调仓策略
-  ↓
-AI：从 templates/02-multi-factor.py 出发
-  ↓ 追问 2-3 个关键参数
-AI：生成代码 → 内部 lint 检查 → 交付
-  ↓
-用户：粘贴到聚宽编辑器 → 编译运行 → 查看回测结果
-```
 
----
+[模板参数表](SKILL.md#策略生成)涵盖单股均线、多因子、ETF 轮动、股票动量和均值回归。修改后重新检查最终文件。先修正错误，再逐条阅读警告和提示。重点核实以下三项。
 
-## 完整工作流（7 步）
+- **信号时点**　日线回看 20 日收益需要 21 个有效收盘价。财务指标按公告可见日取数，指数成分股按历史时点取数。
+- **交易约束**　记录停牌、涨跌停、可卖份额、最小交易单位和现金。动态复权不会自动解决数据前视问题。
+- **成本假设**　股票与场内基金的税费分别配置。先减仓再增仓，留出滑点和最低佣金。
 
-### Step 1 — 描述策略想法
+## 在聚宽运行
 
-用自然语言告诉 AI 你想要什么策略。越具体越好：
+打开[策略回测](https://www.joinquant.com/algorithm/index/list)，选择「新建策略 → 空白模版」，粘贴全部代码。设置 Python 3、日期、资金和频率。按[公开案例](examples/case-etf-rotation/README.md)复现时，使用 2018-01-01 至 2025-12-31、10 万元、每天。
 
-| 好的描述 | 差的描述 |
+「编译运行」适合调试，对应 `simple_backtest`。「运行回测」对应 `full_backtest`，等待状态显示「回测完成」，再读取收益和交易详情。详见[平台 FAQ](https://www.joinquant.com/faq)和[运行参数](api文档/api.txt#L2159)。报错时在「日志输出 → 错误日志」查看最后一条异常和对应源码行。若聚宽环境中 `sum(weights.values())` 返回字典视图，可改用 `sum(list(weights.values()))`。
+
+## 核对结果
+
+| 观察到的差异 | 优先核对 |
 |---|---|
-| "用中证500成分股，按 PE 和动量双因子选 20 只，月度调仓" | "帮我写个量化策略" |
-| "在 6 个 ETF 之间按 20 日动量轮动，每周一调仓" | "ETF 轮动" |
-| "平安银行，布林带+RSI 均值回归，日度交易" | "做个股票策略" |
+| 首次选股不同 | 前一交易日、数据发布时间、复权、停牌日处理、同分顺序、首周起点 |
+| 目标相同但成交不同 | 对照订单与实际成交，查看可用现金、整手取整、T+1、税费和滑点 |
+| 标的从账户中消失 | 查看是否有卖出成交、是否退市、现金是否增加，确认冻结资金和持仓名额的规则 |
+| 基准收益不同 | 分辨首日前收至末日收盘与首日开盘至末日收盘。相同区间也可能有不同收益 |
+| 累计收益接近但回撤不同 | 对照每日净值和最大回撤的起止日期，检查分红、费用与未成交持仓 |
 
-### Step 2 — AI 选择模板
-
-AI 根据描述匹配最合适的模板：
-
-| 策略类型 | 模板 | 关键词 |
-|---|---|---|
-| 单股票入门 | `01-basic-single-stock.py` | 均线、单股票、入门 |
-| 多因子选股 | `02-multi-factor.py` | 因子、选股、PE、市值 |
-| ETF 轮动 | `03-etf-rotation.py` | ETF、轮动、资产配置 |
-| 动量选股 | `04-momentum-stock.py` | 动量、趋势跟踪 |
-| 均值回归 | `05-mean-reversion.py` | 布林带、RSI、超买超卖 |
-
-### Step 3 — AI 追问关键参数
-
-AI 会问 2-3 个问题来定制策略：
-
-1. **标的池**：哪个指数成分？自定义列表？ETF 池？
-2. **调仓频率**：日 / 周 / 月？具体时间？
-3. **风险控制**：止损线？单只仓位上限？行业中性？
-
-### Step 4 — 生成策略代码
-
-AI 基于模板修改参数、添加逻辑，生成完整可运行代码。
-
-**代码必须包含**（lint 会检查）：
-- ✅ `set_benchmark('000300.XSHG')`
-- ✅ `set_option('use_real_price', True)`
-- ✅ `set_order_cost(OrderCost(...), type='stock')`
-- ✅ `set_slippage(...)`
-- ✅ 使用 `run_daily` / `run_weekly` / `run_monthly` 调度
-
-### Step 5 — Lint 检查
-
-AI 在交付前用 `strategy_lint.py` 检查代码：
-
-```
-python scripts/strategy_lint.py your_strategy.py
-```
-
-检查项：
-- ❌ 不存在的 API 调用（如 `jqdata.get_stock_data()`）
-- ❌ 在 `before_trading_start` 中下单
-- ❌ 缺少 `use_real_price` / `set_order_cost` / `set_slippage`
-- ❌ 使用已废弃的 API（如 `update_universe`）
-- ⚠️ 未使用 `g.` 管理全局状态
-
-### Step 6 — 用户运行回测
-
-1. 打开 [聚宽](https://www.joinquant.com) → 我的策略 → 新建策略
-2. 粘贴 AI 生成的代码
-3. 设置回测参数：
-   - 起止日期（建议至少 3 年）
-   - 初始资金（默认 100 万）
-   - 运行频率（日/分钟）
-4. 点击"编译运行"
-
-### Step 7 — 分析结果 & 迭代
-
-查看回测结果后，常见迭代方向：
-
-| 问题 | 改进方向 | 需要加载的 reference |
-|---|---|---|
-| 收益太低 | 调因子权重、换股票池 | `03-jqlib.md` |
-| 回撤太大 | 加止损、降仓位、行业分散 | `05-portfolio-optimization.md` |
-| 换手率太高 | 降调仓频率、加换手率约束 | `05-portfolio-optimization.md` |
-| 税费吃掉利润 | 调整 `set_order_cost` 参数 | `01-strategy-setup.md` |
-| 滑点影响大 | 用 `PriceRelatedSlippage` | `14-strategy-engine.md` |
-
----
+迁移已有研究时，先保留原报告、可用日与排名。只回放历史排名时说明信号来自外部。若只有成交表，结果只用于核对成交路径。按日期、证券、方向和数量逐笔比对，在首次差异处查当日成交和次日现金。年单边换手需注明交易日折算口径，短区间可直接报告成交额合计除以两倍初始资金。
 
 ## 高级场景
 
@@ -129,7 +72,7 @@ python scripts/strategy_lint.py your_strategy.py
 
 | 需求 | 工具 | 命令 |
 |---|---|---|
-| 生成策略骨架 | `strategy_scaffold.py` | `python scripts/strategy_scaffold.py --type rotation --hold-num 3` |
+| 生成策略骨架 | `strategy_scaffold.py` | `python scripts/strategy_scaffold.py --type rotation --hold-num 2` |
 | 检查代码质量 | `strategy_lint.py` | `python scripts/strategy_lint.py my_strategy.py` |
 | 搜索 API 用法 | `api_search.py` | `python scripts/api_search.py get_price` |
 | 列出因子库 | `factors` 模块 | `python -c "import factors; print([e.meta.name for e in factors.all_factors()])"` |
@@ -249,7 +192,7 @@ print(f"单调性评分 = {gb.monotonicity_score:.2f}")
 | 没开 `use_real_price` | 复权口径可能与预期不符 | JQ010 提示核对动态复权，另查信号可用时点 |
 | 在 `before_trading_start` 下单 | 订单被拒绝 | lint 会报错 |
 | 跨日缓存 `get_price` 返回值 | 前复权价格不一致 | 每天重新获取 |
-| 手动计算买入股数 | 拆股后出错 | 买入用 `order_value`，再平衡用 `order_target_value` |
+| 用昨日股数或价格调整仓位 | 除权、整手和资金限制可能改变成交 | 查询当前持仓、可卖数量与可用现金，核对成交明细 |
 | 全局变量不用 `g.` | 跨运行状态泄露 | 统一用 `g.xxx` |
 | `pip install` 第三方库 | 平台沙箱不支持 | 只用预装库 |
 | 对主力合约代码下单 | 报错 | 先 `get_dominant_future` |

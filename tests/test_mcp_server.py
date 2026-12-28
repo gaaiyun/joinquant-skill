@@ -207,19 +207,25 @@ def test_stdio_tool_contract():
             assert hit["context"] == [hit["match"]]
             doc = Path(server.cwd) / "api文档" / "api.txt"
             assert doc.read_text(encoding="utf-8").splitlines()[hit["line_number"] - 1] == hit["match"]
-            strategy = await invoke("jq_scaffold_strategy", type="rotation", hold_num=3)
+            strategy = await invoke("jq_scaffold_strategy", type="rotation", hold_num=2, lookback=20)
             assert strategy["returncode"] == 0
-            assert "TOP_K = 3" in strategy["code"]
+            case = Path(server.cwd) / "examples/case-etf-rotation/strategy.py"
+            assert strategy["code"] == case.read_text(encoding="utf-8")
             cli = subprocess.check_output(
                 [sys.executable, "-X", "utf8", "scripts/strategy_scaffold.py",
-                 "--type", "rotation", "--hold-num", "3"],
+                 "--type", "rotation", "--hold-num", "2", "--lookback", "20"],
                 cwd=server.cwd, encoding="utf-8", timeout=15,
             )
             assert strategy["code"] == cli
             report = await invoke("jq_lint_strategy", code="\ufeff" + strategy["code"], strict=True)
             assert report["passed"] and report["file"] == "<string>"
             assert not report["issues"]
-            assert "order_target_value" in report["api_calls"]
+            assert {"order", "order_target", "get_trades"} <= set(report["api_calls"])
+            pool = ["510300.XSHG", "510500.XSHG", "159915.XSHE"]
+            custom = await invoke("jq_scaffold_strategy", type="rotation", etf_pool=pool, hold_num=2)
+            assert f"ETF_POOL = {tuple(pool)!r}" in custom["code"]
+            stocks = await invoke("jq_scaffold_strategy", type="multi-factor", universe="000906.XSHG")
+            assert "INDEX = '000906.XSHG'" in stocks["code"]
 
             listing = await invoke("jq_list_factors", keyword="pe_ttm_inverse")
             factor = await invoke("jq_get_factor", name=listing["items"][0]["name"])

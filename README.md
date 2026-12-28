@@ -10,12 +10,78 @@
   <a href="references/"><img alt="14 API references" src="https://img.shields.io/badge/references-14-0a7f73"></a>
   <a href="templates/"><img alt="5 strategy templates" src="https://img.shields.io/badge/templates-5-0969da"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-2ea44f.svg"></a>
-  <a href="https://github.com/gaaiyun/joinquant-skill/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/gaaiyun/joinquant-skill?style=flat&amp;logo=github"></a>
+  <a href="https://github.com/gaaiyun/joinquant-skill"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/gaaiyun/joinquant-skill?style=flat&amp;logo=github"></a>
 </p>
 
-聚宽策略开发工具，提供 API 原文检索、策略模板、Python 静态检查和因子研究函数。可以从命令行直接使用，也可以通过 [SKILL.md](SKILL.md) 或 MCP 接入编程助手。
+通过编程助手用自然语言描述策略，生成可粘贴到聚宽编辑器的 Python 文件。命令行、Agent Skill 和 MCP 共用模板与检查规则。命令行查 API、生成代码和检查策略只需 Python 标准库。
 
-[功能](#功能) · [技术架构](#技术架构) · [3 分钟快速上手](#3-分钟快速上手) · [研究与接入](#研究与接入) · [已知边界](#已知边界)
+<p align="center">
+  <a href="#3-分钟快速上手">快速上手</a> ·
+  <a href="#聚宽在线回测">在线回测</a> ·
+  <a href="INSTALL_CN.md">安装 Skill 与 MCP</a> ·
+  <a href="#功能">功能</a> ·
+  <a href="#技术架构">架构</a> ·
+  <a href="#已知边界">边界</a>
+</p>
+
+## 3 分钟快速上手
+
+**直接试用**　打开[完整策略源码](examples/case-etf-rotation/strategy.py)，复制到[聚宽策略回测](https://www.joinquant.com/algorithm/index/list)的新建空白策略中。运行参数见[下方](#聚宽在线回测)。
+
+**用编程助手生成**　按[安装指南](INSTALL_CN.md)将仓库放进客户端的技能目录，然后发送这段需求。
+
+> 用 joinquant-skill 写一个聚宽 ETF 轮动策略。用模板里的沪深 300、中证 500、创业板、黄金、国债和纳指六只 ETF，按截至前一交易日的 20 日动量取前两只，每周首个交易日 09:31 等权调仓。保留费用、滑点和整手限制，给我单文件源码、严格检查结果和回测设置。
+
+**用命令行复现**　需要 Git 和 Python 3.10+。从源码压缩包安装时，解压后进入仓库目录，直接执行两条 Python 命令。
+
+```shell
+git clone https://github.com/gaaiyun/joinquant-skill.git
+cd joinquant-skill
+python scripts/strategy_scaffold.py --type rotation --lookback 20 --hold-num 2 -o .tmp/rotation.py
+python scripts/strategy_lint.py .tmp/rotation.py --strict
+```
+
+检查输出应包含 `PASSED`。生成的 `.tmp/rotation.py` 与[回测案例](examples/case-etf-rotation/)的代码一致。改成三只 ETF 选两只时，只需更换标的池。
+
+```shell
+python scripts/strategy_scaffold.py --type rotation --etf-pool 510300.XSHG,510500.XSHG,159915.XSHE --hold-num 2 -o .tmp/three.py
+```
+
+## 聚宽在线回测
+
+在[我的策略](https://www.joinquant.com/algorithm/index/list)选择「新建策略 → 空白模版」，粘贴六只 ETF 版本的全部代码。选择 Python 3、每天、初始资金 100,000 元，起止日期为 **2018-01-01 至 2025-12-31**。点击「运行回测」，等待状态变为「回测完成」。[编译运行和运行回测的区别](https://www.joinquant.com/faq)
+
+| 策略累计收益 | 沪深 300 累计收益 | 策略年化收益 | 最大回撤 | 夏普比率 | 年单边换手 |
+|---:|---:|---:|---:|---:|---:|
+| +151.96% | +14.86% | +12.63% | 22.62% | 0.468 | 14.76 倍 |
+
+这组数字来自聚宽完整历史回测，适用于上述代码和参数。**最大回撤发生在 2018-01-24 至 2018-11-26**。策略每周最多调仓一次，仍产生了 826 笔成交。评估交易成本时要看成交金额，不能只看调仓频率。
+
+- **日志输出**　第一期使用截至 2017-12-29 的日线。末日汇总显示 410 次调仓、826 笔成交。
+- **交易详情**　2018-01-02 09:31 首次买入 300ETF 12,200 份、黄金 ETF 18,300 份。信号、委托和成交可分别核对。
+- **复现口径**　使用动态复权，开启未来数据检查，基金双边佣金万三、每笔最低 5 元，滑点设为 `PriceRelatedSlippage(0.00246)`。详见[费用、成交明细与对账步骤](examples/case-etf-rotation/README.md)。
+
+<details>
+<summary>股票案例 · 中证 800 周动量，如何查出回测完成后的拒单</summary>
+
+在每周首个交易日 09:31，从当时的中证 800 成分股中剔除停牌、ST 和开盘涨跌停股票，按上一交易日收盘时的 20 日动量选前 10 只。以中证 800 为基准。
+
+```shell
+python scripts/strategy_scaffold.py --type momentum --universe 000906.XSHG --lookback 20 --hold-num 10 -o .tmp/market.py
+python scripts/strategy_lint.py .tmp/market.py --strict
+```
+
+将 `.tmp/market.py` 粘贴到聚宽，选择 **2025-01-01 至 2025-12-31**、Python 3、每天、100,000 元。佣金双边万三，每笔最低 5 元，卖出印花税万五，滑点参数为 0.00246。
+
+| 策略累计收益 | 中证 800 累计收益 | 最大回撤 | 夏普比率 | 成交笔数 | 年单边换手 |
+|---:|---:|---:|---:|---:|---:|
+| +7.85% | +20.89% | 21.78% | 0.154 | 399 | 16.63 倍 |
+
+初次运行也显示「回测完成」，但在「日志输出」中查到 27 笔科创板市价单因缺少保护价被拒。[股票动量模板](templates/04-momentum-stock.py)按现价上下 2% 设置买入上限和卖出下限，受当日涨跌停约束。相同设置下复测，保护价报错消失，成交从 376 笔增至 399 笔，全年仍落后基准 13.04 个百分点。核对策略时要同时看[委托条件](references/06-trading.md)、成交和持仓。
+
+</details>
+
+历史回测不代表未来表现。更换标的、区间或成本假设后，请重新回测。
 
 ## 功能
 
@@ -39,37 +105,27 @@
 
 ```mermaid
 flowchart LR
-    CLI["命令行 / MCP"] --> Search["检索 API 原文"]
+    CLI["Agent Skill · CLI · MCP"] --> Search["检索 API 原文"]
     CLI --> Render["渲染策略模板"]
     JSON["研报抽取 JSON"] --> Generate["映射因子并生成代码"]
     Render --> Lint["AST 静态检查"]
     Generate --> Lint
     Lint --> Review["人工核对信号与交易条件"]
-    Review --> Platform["聚宽编辑器编译与回测"]
+    Review --> Platform["聚宽编辑器运行回测"]
+    Platform --> Audit["核对信号、成交、回撤与换手"]
 ```
 
-## 3 分钟快速上手
-
-使用 Python 3.10 或更高版本。下列三项工具只依赖标准库，无需聚宽账号。
+## 查接口与检查策略
 
 ```shell
-git clone https://github.com/gaaiyun/joinquant-skill.git
-cd joinquant-skill
 python scripts/api_search.py "get_price(security, start_date" --context 0 -n 1
-python scripts/strategy_scaffold.py --type rotation --hold-num 3 --output .tmp/rotation.py
-python scripts/strategy_lint.py .tmp/rotation.py --strict
-```
-
-第一条 Python 命令返回 `get_price` 的签名和行号。打开 `.tmp/rotation.py`，可看到 `TOP_K = 3`。[ETF 轮动模板](templates/03-etf-rotation.py) 按动量排序，默认每周一 09:31 调仓。更换标的池时编辑 `ETF_POOL`。
-
-```shell
 python scripts/strategy_scaffold.py --list
 python scripts/strategy_scaffold.py --type basic --security 000001.XSHE
 python scripts/strategy_scaffold.py --type multi-factor --universe 000906.XSHG --hold-num 10
 python scripts/strategy_lint.py examples/case-etf-rotation/strategy.py --json
 ```
 
-不传 `--output` 时，策略源码写到标准输出。`--security` 用于单股模板，`--universe` 用于多因子和股票动量模板。`--hold-num` 可调整多因子、股票动量和 ETF 轮动模板的持仓数量。
+第一条命令定位到[快照第 903 行](api文档/api.txt#L903)。不传 `--output` 时源码写到标准输出。`--universe` 指定多因子或股票动量的成分股指数，`--lookback` 指定股票动量或 ETF 轮动的回看交易日数。
 
 ### 阅读检查结果
 
@@ -111,35 +167,37 @@ groups = grouping_backtest(factor_panel, forward_returns, n_groups=5)
 
 ### MCP 与编程助手
 
+在仓库根目录运行以下命令，生成当前解释器与服务脚本的绝对路径配置。将输出合并到客户端的 `mcpServers`，服务由客户端启动。
+
 ```shell
-python -m pip install -r requirements-dev.txt "mcp>=1.12,<2"
-python -m jqskill_mcp.server
+python -m pip install "mcp>=1.12,<2"
+python -m jqskill_mcp.server --config
 ```
 
-在客户端把工作目录设为仓库根目录，命令设为 `python`，参数为 `["-m", "jqskill_mcp.server"]`。服务通过标准输入输出通信。调用 `jq_scaffold_strategy` 的参数示例为 `{"params":{"type":"rotation","hold_num":3}}`。
+调用 `jq_scaffold_strategy` 复现首页案例。读取返回值中的 `code`，再交给 `jq_lint_strategy` 检查。
 
-使用 Skill 时保留完整仓库目录。下面的请求会用到 ETF 模板和策略检查。
+```json
+{"params":{"type":"rotation","lookback":20,"hold_num":2}}
+```
 
-> 按 20 日动量对 510300.XSHG、510500.XSHG、159915.XSHE 排序，每周一 09:31 调仓，最多持有两只。核对取数截止日和停牌、涨跌停处理，再运行严格检查。
+[客户端安装和验证](INSTALL_CN.md) · [策略开发流程](WORKFLOW.md) · [示例目录](examples/)
 
-[安装指南](INSTALL_CN.md) · [策略开发流程](WORKFLOW.md) · [示例目录](examples/)
-
-### 运行测试
+### 开发验证
 
 ```shell
 python -m pip install -r requirements-dev.txt
 python -m ruff check .
-python -m pytest tests -q -rs
+python -m pytest -q tests/test_mcp_server.py::test_stdio_tool_contract tests/test_lint_dogfood.py::test_strict_mode_on_clean_template
 ```
 
-默认测试无需外部行情或账号。安装 MCP SDK 后，测试会实际启动 stdio 服务。AkShare 和已授权的 `jqdatasdk` 各有一项[可选在线测试](tests/test_optional_live_integrations.py)，启用方法见[安装指南](INSTALL_CN.md)。
+上面第一项测试需安装 MCP SDK。它通过真实 stdio 会话调用 7 个工具，并比对 CLI、MCP 和案例源码。其他可选数据源见[安装指南](INSTALL_CN.md)。
 
 ## 已知边界
 
 - **静态检查**只覆盖可识别的写法。跨函数过滤、动态日期、变量别名和实际成交需要人工核对。负向 `shift` 也可能用于构造研究标签，需检查该列是否进入交易信号。
 - **回测时间**以策略时钟为准。指数成分股的默认日期在研究和回测环境中不同。`use_real_price` 控制动态复权，仍需核对财报披露时间、行情截止日和 `avoid_future_data` 设置。
 - **研报转换**默认拒绝未实现的因子。`--allow-placeholders` 只生成含 `NaN/TODO` 的骨架。无法识别的股票池会回退到中证 800，季度调仓会生成月度调度，次要因子、风险约束和成本参数需逐项复核。
-- **平台验证**需要在聚宽编辑器编译和回测。离线测试不验证在线因子 ID、撮合结果、收益或实盘表现。
+- **证据范围**　首页数字只覆盖六只 ETF 轮动与中证 800 周动量的指定参数。其他模板、因子 ID、研报转换结果需要分别验证。仓库工具不登录聚宽，不向券商提交订单。
 
 <details>
 <summary>Star History</summary>
@@ -151,4 +209,4 @@ python -m pytest tests -q -rs
 
 </details>
 
-[MIT License](LICENSE)
+[版本说明](CHANGELOG.md) · [MIT License](LICENSE)

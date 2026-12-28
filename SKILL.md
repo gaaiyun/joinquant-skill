@@ -1,41 +1,50 @@
 ---
 name: joinquant-skill
-description: Use this skill to look up JoinQuant (聚宽) APIs, draft Python strategies for stocks, ETFs, futures or margin trading, and check code for data timing and order risks. Includes 14 reference topics, five strategy templates and a static checker.
+description: 用于聚宽（JoinQuant）策略编写、ETF 轮动和选股、API 查询、代码审查与回测对账。根据需求生成聚宽 Python 单文件策略，检查信号时点、股票池、停牌、价格限制和交易费用。
 ---
 
-# JoinQuant Skill
+# 聚宽策略助手
 
-Draft and check JoinQuant strategies locally. Verify compilation and backtests in the JoinQuant editor.
+从本文件所在目录解析脚本和参考资料。项目目录以外调用时，给脚本传绝对路径，将结果写到用户的工作目录。保留模板原件。
 
-## When to Use This Skill
+## 从需求到交付
 
-Yes:
-- Stock backtest / paper trading / live trading on JoinQuant (聚宽)
-- ETF rotation, multi-factor stock selection, momentum, mean reversion strategies
-- Futures (期货) strategies on JoinQuant
-- Margin trading (融资融券) strategies
-- Strategy code review / lint to catch hallucinated APIs and future-function violations
-- Translating a strategy idea into JoinQuant API calls
+- **写策略**　提取标的池、信号窗口、持仓上限、调仓时间和费用。用户已给出参数时直接使用。未指定的参数沿用对应模板并说明假设。自然周一和每周首个交易日是不同条件。
+- **查接口**　先用 `python scripts/api_search.py "函数名" -n 3` 定位原文，再按需读对应专题。标注参数、返回结构和数据截止时点。涉及平台变更时核对[官方文档](https://www.joinquant.com/help/api/help?name=api)。
+- **审查代码**　执行 `python scripts/strategy_lint.py 策略文件 --strict`，按行号解释命中原因。检查同一证券的可交易状态、买卖方向和交易时点。手工阅读和实际执行的结果分别说明。
+- **解释回测**　先确认平台状态为「回测完成」。核对区间、初始资金、频率、基准和成本，再查首期信号、首笔成交、委托拒绝、回撤区间与换手。不要从本地检查推断收益。
 
-No:
-- Local data analysis without JoinQuant (use `jqdatasdk` directly, or pandas/numpy)
-- Strategy backtesting on other platforms (vectorbt, backtrader, vn.py — use those skills instead)
-- Pure machine learning model training (no JoinQuant-specific API needed)
-- Live trading on broker APIs other than JoinQuant simulated trading (CTP, Interactive Brokers, etc. need different skills)
+## 策略生成
 
-## Default Mode
-
-Most user requests fall into one of three patterns. Detect the pattern first, then route:
-
-| Pattern | Trigger | Action |
+| 类型 | 模板 | 可传参数 |
 |---|---|---|
-| **Quick code** | "帮我写一个 X 策略" / "用聚宽实现 Y" | Pick template, fill in user-specific parts, return code for platform testing |
-| **API question** | "聚宽里 get_price 的 fq 参数是什么意思" / "set_option 都有哪些选项" | Load matching `references/XX-*.md` and answer based on it |
-| **Code review** | "帮我审一下我这段聚宽代码" / paste of existing code | Run `strategy_lint.py` on the file and report the issues. Label manual reviews separately. |
+| `basic` | `templates/01-basic-single-stock.py` 单股均线 | `--security` |
+| `multi-factor` | `templates/02-multi-factor.py` 多因子 | `--universe`、`--hold-num` |
+| `rotation` | `templates/03-etf-rotation.py` ETF 轮动 | `--etf-pool`（逗号分隔）、`--lookback`、`--hold-num` |
+| `momentum` | `templates/04-momentum-stock.py` 股票动量 | `--universe`、`--lookback`、`--hold-num` |
+| `mean-reversion` | `templates/05-mean-reversion.py` 均值回归 | 生成后修改参数 |
 
-## Progressive Disclosure: 14 API Categories
+例如“六只 ETF 按 20 日动量选两只，每周首个交易日调仓”可执行以下命令。
 
-DO NOT load all references at once (294KB total, would burn context). Pattern-match the user request and load only the relevant category file:
+```shell
+python scripts/strategy_scaffold.py --type rotation --lookback 20 --hold-num 2 -o .tmp/rotation.py
+python scripts/strategy_lint.py .tmp/rotation.py --strict
+```
+
+使用 MCP 时调用 `jq_scaffold_strategy`，传入 `{"params":{"type":"rotation","lookback":20,"hold_num":2}}`。自定义 `etf_pool` 用代码数组。检查 `returncode`，将成功返回的 `code` 传给 `jq_lint_strategy` 的 `params.code`，设置 `params.strict=true`。
+
+生成后逐项检查需求与代码。模板未覆盖的逻辑应修改生成文件，再检查最终版本。交付可复制的单文件源码或文件链接、参数、实际检查结果和平台运行步骤。策略内只使用聚宽可导入的模块。期货、融资融券和 Tick 请另核交易时段、账户类型、保证金和数据权限。
+
+## 聚宽运行注意事项
+
+- 回测中用 `context.previous_date` 确定上一交易日。排序前校验回看窗口，财务数据以公告可见日为准。动态复权与避免未来数据要分别设置。
+- 调仓先检查卖出条件和可卖数量，再按可用现金、最小交易单位、费用及滑点安排买入。用 `get_trades()` 核对成交，避免把委托日志当作成交。
+- 股票池含科创板时，检查单笔申报数量与买卖两侧的[市价单保护价](references/06-trading.md)。报告即使显示完成，也应查看拒单原因和实际持仓。
+- `context.run_params.type` 在「运行回测」时为 `full_backtest`，在「编译运行」时为 `simple_backtest`。只在用户授权的环境执行相应操作。
+- 排查导入后的同名函数覆盖。聚宽中对字典值求和可用 `sum(list(weights.values()))`。对照[已验证案例](examples/case-etf-rotation/README.md)与[工作流](WORKFLOW.md)。
+- 迁移外部研究时，按信号可用时点逐日读取原名单。分清重新计算信号、历史排名回放和成交回放。仅在授权范围内使用数据。
+
+## API 资料索引
 
 | Category | Reference file | Triggered by keywords |
 |---|---|---|
@@ -54,90 +63,6 @@ DO NOT load all references at once (294KB total, would burn context). Pattern-ma
 | 归因分析 | `references/13-attribution-analysis.md` | brinson, factor analysis, attribution |
 | 引擎机制 | `references/14-strategy-engine.md` | 撮合, 复权, 滑点, 税费, 风险指标, alpha, beta, sharpe, max drawdown |
 
-If the user mentions a function name not in any keyword list, use `scripts/api_search.py <keyword>` to find it in the API snapshot.
+## 研究工具
 
-## Templates
-
-5 strategy templates in `templates/`:
-
-| Template | When to use |
-|---|---|
-| `01-basic-single-stock.py` | First-time users, single stock, simple MA crossover. The "hello world" of JoinQuant. |
-| `02-multi-factor.py` | Multi-factor stock selection (PE / market cap / momentum), monthly rebalance. Most common "real" strategy structure. |
-| `03-etf-rotation.py` | ETF rotation by momentum ranking. Popular among retail investors. |
-| `04-momentum-stock.py` | Cross-sectional momentum on stock pool, weekly rebalance. |
-| `05-mean-reversion.py` | Bollinger / RSI mean reversion. Volatility-aware. |
-
-When generating code, **start from a template, modify, do not write from scratch**. Reasons:
-1. Templates already include the boilerplate (set_benchmark, set_option, set_order_cost, set_slippage)
-2. Templates have correct timing (run_daily / run_weekly with proper time arg)
-3. Check the end date and publication time of each input, even when the query uses `count`.
-
-## Lint Tool
-
-Run the checker from the repository root.
-
-```shell
-python scripts/strategy_lint.py my_strategy.py --strict
-```
-
-- Check the reported line numbers against the source. Errors include invalid syntax, known API mistakes and orders in restricted callbacks.
-- Review warnings about data cutoffs, universe dates, fees and slippage. Check that each order uses the trading status and price limits of the same security.
-- Strict mode lists unrecognized function names for review. Warnings and informational messages leave the exit code unchanged.
-
-## Things That Must Survive Generation
-
-When advising on a strategy, never lose:
-
-- **Always set `use_real_price=True`**. Check the data cutoff and `avoid_future_data` separately.
-- **`set_order_cost` and `set_slippage` are mandatory**. Without them, backtest is unrealistic and will mislead the user.
-- **`run_daily` time argument matters**. `'open'` runs at 09:30, `'every_bar'` runs every bar (minute or daily). Wrong choice causes wrong execution timing.
-- **`g.` is the only safe global state**. Module-level globals can leak across runs in some JoinQuant environments.
-- **`order_value` > `order` for capital management**. Computing share count manually is error-prone with stock splits.
-- **`order_target_value` for rebalancing**, never compute "current value - target value" yourself.
-- **Don't `pip install` anything inside JoinQuant**. The platform is sandboxed; only its preinstalled libraries work.
-
-## Workflow
-
-A typical end-to-end strategy session:
-
-```
-1. User describes idea in natural language
-2. AI: pick matching template (e.g., 03-etf-rotation.py)
-3. AI: ask 2-3 clarifying questions:
-   - 标的池范围（指数成分 / 自定义列表）
-   - 调仓频率（日 / 周 / 月）
-   - 风险控制（止损 / 仓位上限 / 行业中性）
-4. AI: generate strategy code modifying template
-5. AI: run the checker and review its findings
-6. User: paste into JoinQuant online editor, click 编译运行
-7. If errors: re-load relevant references/XX-*.md, fix
-8. User: review backtest curve, iterate
-```
-
-For high-stakes (live trading) strategies, additionally:
-- Reference `references/14-strategy-engine.md` for slippage, commission, risk metrics
-- Reference `references/11-margin-trading.md` if leverage involved
-- Discuss model risk explicitly (overfitting, regime change, transaction cost realism)
-
-## Files
-
-| File | Role |
-|---|---|
-| `README.md` | Project intro |
-| `WORKFLOW.md` | Strategy development end-to-end (✅ complete) |
-| `INSTALL_CN.md` | Chinese install guide (✅ complete) |
-| `api文档/api.txt` | Original 294KB API docs (raw backup) |
-| `references/01-14-*.md` | 14 progressive-disclosure category files (✅ all complete) |
-| `templates/01-05-*.py` | 5 strategy templates |
-| `scripts/strategy_lint.py` | Lint tool — black/whitelist hybrid (✅ operational) |
-| `scripts/strategy_scaffold.py` | Render a strategy template with CLI parameters |
-| `scripts/api_search.py` | Search API by keyword (✅ operational) |
-| `examples/case-mean-reversion/` | End-to-end case: RSI mean reversion (✅) |
-| `examples/case-etf-rotation/` | End-to-end case: ETF weekly rotation (✅) |
-| `examples/bad-strategy-for-lint-test.py` | Negative-test sample for lint regression (✅) |
-| `factors/` | (v2) Barra-style factor library, 7 categories |
-| `factor_lab/` | (v2) Single-factor IC / grouping / decay analysis |
-| `research_importer/` | (v2) Brokerage research PDF → JoinQuant code |
-| `jqskill_mcp/` | Seven read-only MCP tools |
-| `tests/` | Run `python -m pytest tests -q -rs` and inspect skipped integrations |
+查因子定义和聚宽映射见 [factors/USAGE.md](factors/USAGE.md)。`factor_lab` 接收日期与证券对齐的面板。研报转换使用 `python -m research_importer`，先核对来源授权和抽取结果。安装、工具调用与运行边界见 [README](README.md) 和 [安装指南](INSTALL_CN.md)。
